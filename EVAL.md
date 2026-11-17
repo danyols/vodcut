@@ -1,0 +1,105 @@
+# Evaluation
+
+How vodcut's clip suggestions are measured, why the rules are what they are, and the results.
+
+**Status: no real results yet.** The harness is built and tested on synthetic data. Real
+numbers need Twitch API credentials and a set of VODs (see PLAN.md, section 8). Nothing below
+the "Results" heading is typed by hand: it is generated from run records in `data/eval/`.
+
+## The question
+
+Given a VOD, vodcut returns a ranked list of fixed-length clips. Are those the moments viewers
+themselves thought were worth clipping?
+
+## Ground truth
+
+Viewer-created clips from the Twitch Helix API (`Get Clips`), filtered to the target VOD.
+
+- A clip is positioned by `vod_offset` (where it starts in the VOD, in seconds) and `duration`.
+- Clips are dropped, and counted in every result, when they belong to another VOD, have an
+  empty `video_id` (the VOD is gone), or have a null `vod_offset` (not computed yet).
+- Twitch has no "clips of this video" query. Clips are fetched by broadcaster in time slices
+  from the VOD's start until now, because the time filter is on when the clip was *created*,
+  and viewers clip from a VOD for days afterwards. One query returns about 1,000 results at
+  most, so a slice that comes back full is split and re-queried.
+- The raw API responses are saved under `data/helix/`. Ground truth disappears when Twitch
+  deletes the VOD, and the snapshot is what lets a result be reproduced later.
+
+**Moments.** Overlapping clips are merged into one *moment*. Thirty viewers clipping the same
+play is one thing found, not thirty. Without merging, recall would mostly measure whether the
+single most famous moment was found.
+
+**Eligibility.** A VOD needs at least 20 usable clips. Below that, one clip more or less moves
+the numbers too much to report. Ineligible VODs are still shown, marked, for debugging.
+
+## Matching rule
+
+A predicted clip matches a moment if the two overlap by **at least 50% of the shorter one**.
+
+- Not IoU. A 30 s prediction that fully contains a 12 s viewer clip has IoU 0.4 and would fail
+  a 0.5 threshold, though it plainly found the moment. IoU also measures length agreement,
+  which is not the question.
+- "Of the shorter" could be gamed by predicting very long clips. It cannot be here: **every
+  method, the baselines included, returns clips of the same fixed length** (30 s).
+- A long merged moment (many chained clips) is easy to hit. That is accepted: every second of
+  it was clipped by someone. The random baseline is hit by it equally, so the comparison
+  stays fair.
+
+## Metrics
+
+- **precision@k**: of the k clips returned, the fraction that match any moment. If a method
+  returns fewer than k, the missing ones count as wrong.
+- **recall**: of the moments, the fraction matched by at least one returned clip. A moment
+  counts once however many clips land on it.
+
+**k = 5 per hour of VOD, rounded up.** A fixed k would make long VODs look better: finding 10
+good moments in 8 hours is easier than in 1. Scaling k with length asks the same thing of
+every VOD, "the best five moments of each hour", which is also how the tool would be used.
+Five an hour is about the density of viewer clips on an active stream and a realistic number
+of clips to review. It is a setting (`clips_per_hour`), and is recorded with every run.
+
+Because k is capped, recall is capped too: with 12 moments in an hour and k = 5, the best
+possible recall is 5/12. Compare recall against the random row, not against 1.0.
+
+## Baselines, always shown together
+
+Every results table has these rows, for the same VOD, k, and clip length:
+
+- **fusion**: all signals with the configured weights.
+- **each signal alone**: the ablations. They show which signals carry the result and which
+  add nothing.
+- **random**: k non-overlapping random clips, mean and 95% range over 1,000 seeded trials.
+
+The random row is what gives the others meaning. On a VOD where viewers clipped a third of the
+runtime, random scores about 0.33 precision, and a method scoring 0.40 has found very little.
+
+## Tuning without fooling ourselves
+
+Weights and the chat lag are tuned on **dev VODs** only. Headline numbers come from **held-out
+VODs** that were not looked at while tuning. Every run records which VODs it used.
+
+## What these numbers cannot tell you
+
+- **Precision is a lower bound.** Viewers do not clip every good moment. A clip vodcut finds
+  that nobody happened to clip counts as wrong.
+- **Viewer clips are biased** toward large, active chats and toward what is funny or shocking,
+  and are 5 to 60 seconds long.
+- **The chat signal and the ground truth share a cause.** Excited viewers both type and clip.
+  A chat signal that scores well is partly measuring that, not insight into the video. The
+  audio-only and scene-only rows are the ones free of this.
+- A handful of VODs from a few streamers is a small sample. Results are per VOD so the spread
+  is visible; no average is reported without the per-VOD numbers beside it.
+
+## Change log rule
+
+After any change to scoring or fusion, the eval is re-run on the same VODs and snapshots, and
+a new run is appended below with a label saying what changed. Earlier runs are never edited or
+removed, so the before and after sit one above the other.
+
+## Results
+
+<!-- BEGIN GENERATED RESULTS: do not edit by hand -->
+
+No runs yet.
+
+<!-- END GENERATED RESULTS -->

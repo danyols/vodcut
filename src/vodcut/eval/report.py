@@ -1,0 +1,126 @@
+"""Turning eval results into a run record (JSON) and the tables in EVAL.md.
+
+The rule this module exists to enforce: no number is ever typed into EVAL.md. A run
+writes a JSON record with its provenance (git commit, config hash, timestamp, which
+components were still temporary), and the Markdown is rendered from that record.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from vodcut.config import ScoringConfig
+from vodcut.eval.harness import MIN_USABLE_CLIPS, VodEval, temporary_components
+
+BEGIN_MARKER = "<!-- BEGIN GENERATED RESULTS: do not edit by hand -->"
+END_MARKER = "<!-- END GENERATED RESULTS -->"
+
+
+def config_hash(cfg: ScoringConfig) -> str:
+    """Short fingerprint of every scoring setting, so two runs can be told apart."""
+    canonical = json.dumps(cfg.model_dump(mode="json"), sort_keys=True)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
+
+def git_state(repo: Path) -> tuple[str, bool]:
+    """(short commit hash, whether there are uncommitted changes). ("unknown", True) off git."""
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=repo, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL
+        ).stdout.strip()
+
+    try:
+        return git("rev-parse", "--short", "HEAD"), bool(git("status", "--porcelain", "--untracked-files=no"))
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown", True
+
+
+def run_record(
+    vods: Sequence[VodEval],
+    cfg: ScoringConfig,
+    git_sha: str,
+    git_dirty: bool,
+    timestamp: str,
+    label: str,
+) -> dict[str, Any]:
+    return {
+        "label": label,
+        "timestamp": timestamp,
+        "git_sha": git_sha,
+        "git_dirty": git_dirty,
+        "config_hash": config_hash(cfg),
+        "config": cfg.model_dump(mode="json"),
+        "temporary_components": temporary_components(),
+        "vods": [dataclasses.asdict(vod) for vod in vods],
+    }
+
+
+def write_run(record: dict[str, Any], directory: Path) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = str(record["timestamp"]).replace(":", "").replace("-", "")
+    path = directory / f"eval-{stamp}-{record['git_sha']}.json"
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return path
+
+
+def _fmt(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.2f}"
+
+
+def render_run(record: dict[str, Any]) -> str:
+    """Markdown for one run: provenance, then one table per VOD."""
+    sha = record["git_sha"] + (" + uncommitted changes" if record["git_dirty"] else "")
+    lines = [
+        f"### {record['label']} ({record['timestamp']})",
+        "",
+        f"Commit `{sha}`, config `{record['config_hash']}`.",
+    ]
+    temporary = record["temporary_components"]
+    if temporary:
+        lines.append(
+            f"**Produced with temporary implementations of: {', '.join(temporary)}.** "
+            "Re-run and record before/after when they are replaced."
+        )
+    for vod in record["vods"]:
+        dropped = ", ".join(f"{count} {reason}" for reason, count in vod["dropped"].items() if count)
+        lines += [
+            "",
+            f"**VOD {vod['video_id']}**: {vod['duration_s'] / 3600:.2f} h, "
+            f"{vod['usable_clips']} usable clips in {vod['moments']} moments, "
+            f"k = {vod['k']}, {vod['window_s']:g} s windows." + (f" Dropped: {dropped}." if dropped else ""),
+        ]
+        if not vod["eligible"]:
+            lines.append(
+                f"NOT ELIGIBLE: fewer than {MIN_USABLE_CLIPS} usable clips. Shown for debugging only; "
+                "do not quote these numbers."
+            )
+        lines += ["", "| Method | precision@k | recall | clips returned | note |", "|---|---|---|---|---|"]
+        for method in vod["methods"]:
+            lines.append(
+                f"| {method['method']} | {_fmt(method['precision'])} | {_fmt(method['recall'])} "
+                f"| {method['predictions']} | {method['note']} |"
+            )
+        rnd = vod["random"]
+        lines.append(
+            f"| random | {rnd['precision_mean']:.2f} [{rnd['precision_lo']:.2f}, {rnd['precision_hi']:.2f}] "
+            f"| {rnd['recall_mean']:.2f} [{rnd['recall_lo']:.2f}, {rnd['recall_hi']:.2f}] "
+            f"| {vod['k']} | mean and 95% range over {rnd['trials']} trials, seed {rnd['seed']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def append_to_eval_md(path: Path, section: str) -> None:
+    """Add a rendered run to EVAL.md, after earlier runs, inside the generated block."""
+    text = path.read_text(encoding="utf-8")
+    if BEGIN_MARKER not in text or END_MARKER not in text:
+        raise ValueError(f"{path} is missing the generated-results marker comments")
+    head, tail = text.split(END_MARKER, 1)
+    updated = f"{head.rstrip()}\n\n{section.strip()}\n\n{END_MARKER}{tail}"
+    path.write_text(updated, encoding="utf-8", newline="\n")

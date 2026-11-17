@@ -34,6 +34,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+# The eval harness reads this flag and labels every result produced while it is True.
+# TODO(Dan): delete this line when you replace the temporary implementation below.
+TEMPORARY = True
+
 
 def precision_at_k(hits: Sequence[bool], k: int) -> float:
     # TEMPORARY: handles only the ordinary case and refuses the rest. See the TODO above.

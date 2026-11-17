@@ -42,6 +42,10 @@ from collections.abc import Sequence
 
 from vodcut.core import Window
 
+# The eval harness reads this flag and labels every result produced while it is True.
+# TODO(Dan): delete this line when you replace the temporary implementation below.
+TEMPORARY = True
+
 
 def temporal_iou(a: Window, b: Window) -> float:
     """Intersection over union of two time intervals: 0 = disjoint, 1 = identical."""

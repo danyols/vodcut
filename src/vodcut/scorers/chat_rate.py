@@ -46,6 +46,10 @@ from vodcut.scorers.timeline import bin_counts, shift_earlier
 
 NAME = "chat_rate"
 
+# The eval harness reads this flag and labels every result produced while it is True.
+# TODO(Dan): delete this line when you replace the temporary implementation below.
+TEMPORARY = True
+
 
 def chat_rate_series(messages: Sequence[ChatMessage], duration_s: float, cfg: ScoringConfig) -> SignalSeries:
     # TEMPORARY: global mean / standard deviation over the whole VOD. See the TODO above.
