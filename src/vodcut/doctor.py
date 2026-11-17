@@ -84,6 +84,11 @@ def _last_lines(text: str, count: int = 3) -> str:
     return " | ".join(lines[-count:])
 
 
+def _first_lines(text: str, count: int = 2) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return " | ".join(lines[:count])
+
+
 def _failure_reason(result: CommandResult) -> str:
     """Why a command failed, never empty."""
     return _last_lines(result.stderr or result.stdout) or f"exited {result.returncode}"
@@ -233,7 +238,13 @@ def check_nvenc(run: Runner, system: str) -> CheckResult:
     encode = run(nvenc_test_command())
     if encode is not None and encode.returncode == 0:
         return CheckResult("nvenc", Status.OK, "h264_nvenc test encode succeeded")
-    reason = _failure_reason(encode) if encode is not None else "ffmpeg not found on PATH"
+    if encode is None:
+        reason = "ffmpeg not found on PATH"
+    else:
+        # ffmpeg prints the root cause first ("Driver does not support the required nvenc
+        # API version ... minimum required Nvidia driver is X") and then a cascade of
+        # generic follow-on errors. The first lines are the ones worth showing.
+        reason = _first_lines(encode.stderr) or _failure_reason(encode)
     return CheckResult(
         "nvenc",
         Status.WARN,

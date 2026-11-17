@@ -5,7 +5,7 @@ Status: **approved 2026-11-16**. Working through milestones in order.
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | `doctor`, repo scaffold, test setup | **done** 2026-11-16 (reviewed; ffmpeg + NVENC checks still to be confirmed on this machine once ffmpeg is installed) |
-| M1 | Offline scoring on local file + chat JSON | not started |
+| M1 | Offline scoring on local file + chat JSON | code done and committed, 265 tests green + 10 student xfails. **Subagent review NOT done yet** (it was cut off by a usage limit on 2026-11-16): run the review, fix findings, then mark done. |
 | M2 | Eval harness against Helix clips | not started |
 | M3 | Render: NVENC, captions, 9:16 | not started |
 | M4 | Job queue + API | not started |
@@ -18,9 +18,9 @@ Checked on 2026-11-16, before planning:
 
 | Item | Found | Consequence |
 |---|---|---|
-| GPU | RTX 4060 Laptop, 8 GB VRAM, driver 536.45 | 8 GB limits concurrent GPU work (see 3.6). The driver is from 2023 and is probably older than current ffmpeg NVENC builds require; `doctor` will prove it with a real test encode rather than a version guess. |
+| GPU | RTX 4060 Laptop, 8 GB VRAM, driver 536.45 | 8 GB limits concurrent GPU work (see 3.6). **Confirmed by `doctor`'s test encode: ffmpeg 9.0.2 needs driver 610.00 or newer (NVENC API 13.1; the installed driver provides 12.1). NVENC is unavailable until Dan updates the driver; libx264 fallback is used meanwhile.** Whisper GPU inference works on the current driver. |
 | Python | 3.14 only | Use `uv` to pin and install 3.11. |
-| ffmpeg | not installed | `winget install Gyan.FFmpeg` (full build, includes NVENC/NVDEC/libass). |
+| ffmpeg | installed 2026-11-16: 9.0.2 full build (winget) | NVDEC and libass present. |
 | Docker | 29.9.2 | Redis runs in Docker; no WSL setup needed. |
 | WSL | Ubuntu, WSL2 | Available as a fallback, not used. |
 
@@ -99,8 +99,11 @@ result in EVAL.md.
 
 1. Clip each z-score to `[0, z_max]` so one runaway signal cannot dominate.
 2. Weighted sum with configurable weights.
-3. Smooth with a boxcar the length of a clip, so a window's score is its mean fused score.
-4. Take local maxima as candidates; place the window with configurable pre-roll.
+3. Score every possible clip start by correlating with a triangular kernel the length of a
+   clip, peaking 65% of the way through (configurable), so the best window puts the moment
+   after its build-up. (Changed in M1 from "boxcar mean + pre-roll": a plain mean scores
+   every window containing a spike identically. See DECISIONS.md D11.)
+4. Every start with a positive score is a candidate.
 5. Greedy 1-D **NMS** on temporal IoU: keep the best, drop anything overlapping it too much,
    repeat. **Student task.**
 

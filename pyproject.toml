@@ -61,13 +61,19 @@ ignore = [
     "S607", # tools like ffmpeg are resolved from PATH by design
 ]
 
+[tool.ruff.lint.flake8-bugbear]
+# typer declares CLI options as default values; that is its API, not a mutable-default bug.
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
+
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
+"tests/unit/test_doctor_review.py" = ["E501"] # holds verbatim ffmpeg output
 
 [tool.mypy]
 python_version = "3.11"
 strict = true
 files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
 module = ["faster_whisper.*", "ctranslate2.*"]

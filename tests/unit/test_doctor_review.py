@@ -401,3 +401,32 @@ def test_report_omits_fix_for_ok_results() -> None:
 def test_report_summary_plurals() -> None:
     results = [CheckResult("a", Status.WARN, "", fix="x"), CheckResult("b", Status.WARN, "", fix="y")]
     assert "0 ok, 2 warnings, 0 failures" in doctor.render_report(results)
+
+
+# Verbatim stderr from this project's dev machine (ffmpeg 9.0.2, NVIDIA driver 536.45).
+REAL_OLD_DRIVER_STDERR = """[h264_nvenc @ 0000021465cfc300] Driver does not support the required nvenc API version. Required: 13.1 Found: 12.1
+[h264_nvenc @ 0000021465cfc300] The minimum required Nvidia driver for nvenc is 610.00 or newer
+[vost#0:0/h264_nvenc @ 0000021463f86240] [enc:h264_nvenc @ 0000021463efc900] Error while opening encoder - maybe incorrect parameters such as bit_rate, rate, width or height.
+[vf#0:0 @ 0000021465d171c0] Error sending frames to consumers: Function not implemented
+[vf#0:0 @ 0000021465d171c0] Task finished with error code: -40 (Function not implemented)
+[vf#0:0 @ 0000021465d171c0] Terminating thread with return code -40 (Function not implemented)
+[vost#0:0/h264_nvenc @ 0000021463f86240] [enc:h264_nvenc @ 0000021463efc900] Could not open encoder before EOF
+[vost#0:0/h264_nvenc @ 0000021463f86240] Task finished with error code: -22 (Invalid argument)
+[vost#0:0/h264_nvenc @ 0000021463f86240] Terminating thread with return code -22 (Invalid argument)
+[out#0/null @ 0000021463ec3200] Nothing was written into output file, because at least one of its streams received no packets.
+"""
+
+
+def test_nvenc_reports_the_root_cause_not_the_cascade_of_follow_on_errors() -> None:
+    """Found by running doctor for real: the useful lines are the first two of ten."""
+    run = runner(
+        {
+            "-encoders": CommandResult(0, REAL_ENCODERS, ""),
+            "-c:v h264_nvenc": CommandResult(234, "", REAL_OLD_DRIVER_STDERR),
+        }
+    )
+    result = doctor.check_nvenc(run, "Windows")
+    assert result.status is Status.WARN
+    assert "Required: 13.1 Found: 12.1" in result.detail
+    assert "610.00" in result.detail
+    assert "Nothing was written" not in result.detail

@@ -19,8 +19,11 @@ measured, not feature count.
 ```powershell
 uv sync                         # install deps into .venv (Python 3.11)
 uv run vodcut doctor            # check environment, prints exactly what to install
-uv run pytest                   # all tests
+uv run pytest                   # all tests (tests/integration needs ffmpeg on PATH)
 uv run pytest tests/unit        # pure-logic tests only (no ffmpeg / GPU / Redis needed)
+uv run pytest tests/student     # specs for Dan's reserved tasks (expected failures until done)
+uv run vodcut score tests/fixtures/fixture.mp4 --chat tests/fixtures/chat.json --config tests/fixtures/fixture.toml
+uv run python tests/fixtures/make_fixture.py   # regenerate the synthetic fixture (rarely needed)
 uv run ruff check . ; uv run ruff format .
 uv run mypy src
 docker compose up -d redis      # Redis for the job system

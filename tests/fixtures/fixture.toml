@@ -1,0 +1,7 @@
+# Scoring settings for the 30 s synthetic fixture. Real VODs use the defaults (a 5-minute
+# baseline and 30 s clips), which make no sense on a 30 s video.
+[scoring]
+baseline_window_s = 10.0
+min_baseline_s = 4.0
+chat_lag_s = 3.0
+window_s = 6.0

@@ -1,0 +1,201 @@
+"""Reading media with ffmpeg/ffprobe: duration, audio loudness, scene-change scores.
+
+Layout of this module, the same as doctor.py:
+  * command builders: pure functions returning an argument list (unit-tested)
+  * parsers: pure functions over ffmpeg's output (unit-tested)
+  * runners at the bottom: the only code that starts a process (integration-tested)
+
+Commands are always argument lists, never a shell string, so a path with spaces or
+quotes is one argument and cannot be misread as several, or as shell syntax.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+
+from vodcut.core import FloatArray
+from vodcut.scorers.audio_rms import rms_dbfs
+
+BYTES_PER_SAMPLE = 2  # 16-bit mono
+
+
+class MediaError(RuntimeError):
+    """ffmpeg/ffprobe could not do what was asked. The message says why."""
+
+
+# --- command builders -----------------------------------------------------------------
+
+
+def duration_command(path: Path) -> list[str]:
+    return ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)]
+
+
+def audio_command(path: Path, sample_rate: int) -> list[str]:
+    """Decode the audio track to raw mono 16-bit PCM on stdout.
+
+    16 kHz mono is plenty for loudness and is also what whisper wants. ``-vn`` skips
+    video decoding entirely, which is most of the cost of reading a VOD.
+    """
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-i", str(path),
+        "-vn", "-ac", "1", "-ar", str(sample_rate),
+        "-f", "s16le", "-",
+    ]  # fmt: skip
+
+
+def scene_command(path: Path, fps: float, width: int) -> list[str]:
+    """Print a scene-change score for each sampled frame.
+
+    The filter order is the optimisation: drop to ``fps`` frames per second first, then
+    shrink to ``width`` pixels, and only then compare frames. Scene detection on a few
+    tiny frames per second is hundreds of times less work than on full 1080p60, and a
+    cut is just as visible at 160 pixels wide.
+    """
+    filters = f"fps={fps:g},scale={width}:-2,select='gte(scene,0)',metadata=print:file=-"
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-i", str(path),
+        "-an", "-vf", filters,
+        "-f", "null", "-",
+    ]  # fmt: skip
+
+
+# --- parsers --------------------------------------------------------------------------
+
+
+def parse_duration(ffprobe_json: str) -> float:
+    try:
+        duration = float(json.loads(ffprobe_json)["format"]["duration"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise MediaError(f"could not read a duration from ffprobe output: {ffprobe_json[:200]!r}") from exc
+    if not duration > 0:
+        raise MediaError(f"ffprobe reported a non-positive duration: {duration}")
+    return duration
+
+
+def pcm_db_per_hop(read: Callable[[int], bytes], samples_per_hop: int) -> FloatArray:
+    """Loudness (dBFS) of each hop of a raw 16-bit little-endian mono PCM stream.
+
+    ``read(n)`` returns up to n bytes and b"" at end of stream, like a pipe's read. The
+    stream is consumed one hop at a time, so memory use is constant however long the VOD.
+    """
+    hop_bytes = samples_per_hop * BYTES_PER_SAMPLE
+    levels: list[float] = []
+    while True:
+        buffer = bytearray()
+        while len(buffer) < hop_bytes:  # a pipe may hand back less than was asked for
+            chunk = read(hop_bytes - len(buffer))
+            if not chunk:
+                break
+            buffer.extend(chunk)
+        usable = len(buffer) - len(buffer) % BYTES_PER_SAMPLE
+        if usable == 0:
+            break
+        levels.append(rms_dbfs(np.frombuffer(bytes(buffer[:usable]), dtype="<i2")))
+        if len(buffer) < hop_bytes:
+            break
+    return np.array(levels, dtype=np.float64)
+
+
+_PTS_TIME = re.compile(r"pts_time:([0-9.]+)")
+_SCENE_SCORE = re.compile(r"lavfi\.scene_score=([0-9.]+)")
+
+
+def parse_scene_output(text: str) -> list[tuple[float, float]]:
+    """(time_s, scene_score) per frame, from the output of ``scene_command``.
+
+    Each frame is two lines: one with ``pts_time:<t>``, then ``lavfi.scene_score=<s>``.
+    """
+    frames: list[tuple[float, float]] = []
+    pending_time: float | None = None
+    for line in text.splitlines():
+        time_match = _PTS_TIME.search(line)
+        if time_match:
+            pending_time = float(time_match.group(1))
+            continue
+        score_match = _SCENE_SCORE.search(line)
+        if score_match and pending_time is not None:
+            frames.append((pending_time, float(score_match.group(1))))
+            pending_time = None
+    return frames
+
+
+# --- runners --------------------------------------------------------------------------
+
+
+def _first_lines(text: str, count: int = 3) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return " | ".join(lines[:count])
+
+
+def _require_file(path: Path) -> None:
+    if not path.is_file():
+        raise MediaError(f"{path} does not exist or is not a file")
+
+
+def _run(command: list[str]) -> str:
+    try:
+        proc = subprocess.run(
+            command,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise MediaError(f"{command[0]} is not on PATH; run `vodcut doctor`") from exc
+    if proc.returncode != 0:
+        reason = _first_lines(proc.stderr) or f"exit code {proc.returncode}"
+        raise MediaError(f"{command[0]} failed: {reason}")
+    return proc.stdout
+
+
+def probe_duration(path: Path) -> float:
+    _require_file(path)
+    return parse_duration(_run(duration_command(path)))
+
+
+def decode_audio_db(path: Path, hop_s: float, sample_rate: int = 16000) -> FloatArray:
+    """Loudness of each ``hop_s`` of the file's audio, streamed through a pipe."""
+    _require_file(path)
+    samples_per_hop = max(1, round(hop_s * sample_rate))
+    # stderr goes to a file, not a pipe: if ffmpeg filled an unread stderr pipe while we
+    # were busy reading stdout, both processes would wait on each other forever.
+    with tempfile.TemporaryFile() as stderr:
+        try:
+            proc = subprocess.Popen(
+                audio_command(path, sample_rate),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=stderr,
+            )
+        except FileNotFoundError as exc:
+            raise MediaError("ffmpeg is not on PATH; run `vodcut doctor`") from exc
+        try:
+            if proc.stdout is None:  # cannot happen with stdout=PIPE; keeps the type checker honest
+                raise MediaError("ffmpeg produced no stdout pipe")
+            levels = pcm_db_per_hop(proc.stdout.read, samples_per_hop)
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+            returncode = proc.wait()
+        if returncode != 0:
+            stderr.seek(0)
+            reason = _first_lines(stderr.read().decode("utf-8", errors="replace"))
+            raise MediaError(f"ffmpeg failed while decoding audio: {reason or f'exit code {returncode}'}")
+    return levels
+
+
+def scene_frames(path: Path, fps: float, width: int = 160) -> list[tuple[float, float]]:
+    _require_file(path)
+    return parse_scene_output(_run(scene_command(path, fps, width)))

@@ -132,3 +132,187 @@ clock in `timing.stage` and will be used for ffmpeg command builders.
 **Tradeoff accepted.** Slightly more parameters on each function, and the thin real
 implementations (`run_command`, `probe_whisper`, `_redis_ping`) are verified by actually
 running `vodcut doctor` rather than by unit tests.
+
+---
+
+## D7. Every signal is a z-score series on one shared 1 Hz timeline
+
+**Problem.** Four signals with different units (dB, messages, users, cuts) and different
+native rates must be combined and compared, and it must be easy to add or remove one.
+
+**Options.**
+1. Each scorer returns its own list of "interesting moments"; merge the lists.
+2. Each scorer returns a dense array on a common timeline, in a common unit.
+
+**Chose.** Option 2: `SignalSeries`, one float per second of VOD, in units of "robust standard
+deviations above this stream's recent normal".
+
+**Why.** Fusion becomes array arithmetic, an ablation is a weight set to zero, and a new signal
+is one class in `scorers/registry.py`. Option 1 needs a matching rule between lists before
+anything can be combined, and each scorer would need its own threshold.
+
+**Tradeoff accepted.** 1 s resolution discards timing detail the audio has. Ground-truth clips
+are 5 to 60 s long, so nothing measurable is lost. An 8-hour VOD is 28,800 floats per signal.
+
+---
+
+## D8. Spike detection: rolling median/MAD over the past only
+
+**Problem.** Decide when a signal is "unusually high" for streams whose normal levels differ by
+orders of magnitude and drift during the stream.
+
+**Options.**
+1. Fixed threshold per signal.
+2. z-score with the whole VOD's mean and standard deviation.
+3. z-score with a rolling mean and standard deviation.
+4. z-score with a rolling median and MAD, from the preceding window only.
+
+**Chose.** Option 4 (`scorers/normalize.py`), with a 5-minute window, a floor on the scale, and
+no score until 30 s of history exists.
+
+**Why.** (1) does not transfer between streamers. (2) makes a chat that grows over the stream
+look like one long highlight, and uses the future. (3) is contaminated by the very spikes it is
+looking for: one huge spike inflates the standard deviation and hides the next. Median and MAD
+ignore a minority of outliers. Using only the past means no score depends on later events, so
+the same code could run on a live stream. The scale floor matters for count data, where the
+MAD is often exactly 0.
+
+**Tradeoff accepted.** A highlight longer than about half the window becomes the new normal
+and stops scoring. Medians cost more than means: the implementation builds a (rows x window)
+matrix per block, which is O(n x window) work. That is fine at 28,800 x 300 and would need a
+smarter structure (a sliding sorted window) for much longer windows.
+
+---
+
+## D9. Audio feature: RMS level in dBFS per second
+
+**Problem.** Pick an audio measurement that rises on shouting, laughter and game climaxes.
+
+**Options.** Peak amplitude; RMS energy; perceptual loudness (LUFS, ITU-R BS.1770); spectral
+features or a trained audio-event classifier.
+
+**Chose.** RMS in dB, per 1 s hop, from 16 kHz mono PCM streamed out of ffmpeg.
+
+**Why.** RMS tracks sustained energy, where peak reacts to a single sample. dB makes "twice as
+loud" the same step at any level, which suits a z-score. It costs one pass over the audio with
+constant memory, and 16 kHz mono is also what whisper needs later. LUFS adds frequency weighting
+and gating that matter for broadcast compliance, not for ranking moments within one stream.
+
+**Tradeoff accepted.** It cannot tell a scream from loud music or a compressor pumping. That is
+exactly what the single-signal ablation in EVAL.md will quantify.
+
+---
+
+## D10. Chat alignment: one configurable lag, applied by shifting the series
+
+**Problem.** Viewers react after the moment: they watch a delayed stream, then type. A chat
+spike at time t is evidence about roughly t minus some lag.
+
+**Options.**
+1. Ignore it.
+2. Shift chat-derived series earlier by a fixed lag.
+3. Estimate the lag per VOD by cross-correlating chat with audio.
+
+**Chose.** Option 2 (`shift_earlier`, `chat_lag_s`, default 25 s), with the value to be swept
+on the dev VODs in M2 and the result recorded in EVAL.md.
+
+**Why.** Chat timestamps in the replay are already VOD-relative, so there is no clock to sync,
+only the reaction delay. A single shift is easy to reason about and to evaluate. Option 3 is
+attractive but assumes chat and audio spikes come from the same events, which is the thing
+being tested.
+
+**Tradeoff accepted.** The true lag varies by streamer latency settings and by moment. A wrong
+lag blurs agreement between chat and audio. The clip window (30 s) is wide enough to forgive a
+few seconds of error.
+
+---
+
+## D11. Fusion: clipped weighted average, then a peaked kernel over each candidate clip
+
+**Problem.** Turn several per-second z-score series into a score for every possible clip.
+
+**Options.** Take the max across signals; a weighted sum; a learned combiner (logistic
+regression). For the clip score: plain mean over the clip, or a weighted window.
+
+**Chose.** Weighted average of signals clipped to `[0, z_max]`, with weights normalised over
+the signals present. Clip score = correlation with a triangular kernel that peaks 65% of the
+way through the clip.
+
+**Why.** Clipping at 0 means a quiet signal cannot veto a highlight another signal sees;
+clipping at `z_max` means one runaway signal cannot outvote the rest. Normalising over present
+signals keeps scores comparable when there is no chat log. A plain mean scores every window
+containing a spike identically, even one where the spike is the last frame; the kernel prefers
+the window that puts the moment after its build-up and leaves room for the reaction. A learned
+combiner needs far more labelled data than about 20 clips per VOD.
+
+**Tradeoff accepted.** Weights are hand-set and then tuned on dev VODs, which risks
+overfitting; the held-out VODs in the eval are the guard. The 65% is a judgement, exposed as
+`peak_position`.
+
+---
+
+## D12. Scorers are pure; the pipeline loads their inputs
+
+**Problem.** Scorers need decoded audio, scene scores, or chat. Decoding is slow I/O; scoring
+is fast math. They need to be tested and timed separately.
+
+**Options.**
+1. Each scorer opens the file and decodes what it needs.
+2. Scorers declare what they need (`needs = {"audio"}`); the pipeline decodes once and hands
+   every scorer the same `VodContext`.
+
+**Chose.** Option 2 (`scorers/base.py`, `pipeline.score_vod`).
+
+**Why.** Scorers become pure functions of arrays, testable with no ffmpeg. Decode and scoring
+get separate timing stages, which BENCHMARKS.md needs. Two scorers sharing an input (both chat
+scorers) load it once. A scorer with weight 0 is dropped before loading, so a single-signal
+ablation does not pay for the other signals' decodes.
+
+**Tradeoff accepted.** Adding a signal that needs a new kind of input means touching
+`VodContext` and the pipeline as well as the registry.
+
+---
+
+## D13. Scene detection on a 2 fps, 160-pixel-wide decode
+
+**Problem.** Scene-change scoring needs decoded video, the most expensive thing to read from a
+multi-hour VOD.
+
+**Options.** Full-rate, full-resolution decode; keyframes only; a downsampled decode.
+
+**Chose.** `fps=2,scale=160:-2` ahead of ffmpeg's scene score, in one filter chain.
+
+**Why.** A cut is as visible at 160 pixels as at 1080, and the signal is cuts per ten seconds,
+so two frames a second is enough. Dropping frames before scaling and comparing means the
+expensive filters touch a tiny fraction of the pixels.
+
+**Tradeoff accepted.** Two limits found by testing against real ffmpeg output, both kept as
+comments in `tests/fixtures/make_fixture.py`: cuts closer together than the sampling interval
+alias away, and ffmpeg's score suppresses a cut that immediately follows another. So rapid-fire
+editing is under-counted. The decoder still has to decode every frame to produce the two it
+keeps; whether NVDEC helps is a question for BENCHMARKS.md.
+
+---
+
+## D14. Student tasks are specified by strict expected-failure tests
+
+**Problem.** Two pieces of core logic (the chat-rate scorer and NMS) are reserved for Dan to
+write, but the pipeline has to run meanwhile, and the project rule is that tests are never
+skipped or weakened.
+
+**Options.**
+1. Leave them unimplemented (`raise NotImplementedError`): the pipeline does not run.
+2. Simple temporary implementations, with the real specification in tests that are skipped.
+3. Temporary implementations, with the specification in tests marked `xfail(strict=True)`.
+
+**Chose.** Option 3 (`tests/student/`).
+
+**Why.** A skipped test is invisible. A strict expected failure is reported on every run, and
+the moment the real implementation makes it pass, the suite fails until the marker is
+removed, so the specification cannot be silently left switched off. Every spec test was
+checked to fail against the temporary code; behaviour both versions share lives in the
+ordinary unit tests.
+
+**Tradeoff accepted.** The temporary NMS and chat scorer affect results. Any EVAL.md row
+produced with them is labelled, and the eval is re-run with before/after when they are
+replaced. Note that the precision@k metric, the third reserved task, arrives with M2.
