@@ -1,0 +1,22 @@
+# Real VODs, chat logs, Helix snapshots, outputs, raw eval/bench results
+data/
+
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
