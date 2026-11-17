@@ -99,6 +99,92 @@ def test_disabled_signal_skips_its_decode(fixture_video: Path, fixture_config: S
     assert "decode_scene" not in [t.name for t in result.timings]
 
 
+def _make(tmp_path: Path, name: str, args: list[str]) -> Path:
+    import subprocess
+
+    out = tmp_path / name
+    command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args, str(out)]
+    subprocess.run(command, check=True)
+    return out
+
+
+VIDEO_SOURCE = ["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=12"]
+AUDIO_SOURCE = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=12"]
+SHORT_CFG = ScoringConfig(baseline_window_s=6.0, min_baseline_s=2.0, window_s=4.0)
+
+
+def test_video_with_no_audio_track_is_scored_on_the_picture_alone(tmp_path: Path) -> None:
+    silent = _make(tmp_path, "silent.mp4", [*VIDEO_SOURCE, "-c:v", "libx264", "-preset", "veryfast"])
+    info = media.probe(silent)
+    assert (info.has_audio, info.has_video) == (False, True)
+    result = score_vod(silent, None, SHORT_CFG)
+    assert [s.name for s in result.signals] == ["scene_change"]
+    assert "decode_audio" not in [t.name for t in result.timings]
+
+
+def test_audio_only_file_is_scored_on_the_sound_alone(tmp_path: Path) -> None:
+    audio = _make(tmp_path, "audio.m4a", [*AUDIO_SOURCE, "-c:a", "aac"])
+    info = media.probe(audio)
+    assert (info.has_audio, info.has_video) == (True, False)
+    result = score_vod(audio, None, SHORT_CFG)
+    assert [s.name for s in result.signals] == ["audio_rms"]
+
+
+def test_empty_chat_log_is_treated_as_no_chat(fixture_video: Path, fixture_config: ScoringConfig) -> None:
+    """All-zero chat signals would still take their share of the weights and shrink scores."""
+    without = score_vod(fixture_video, None, fixture_config)
+    empty = score_vod(fixture_video, [], fixture_config)
+    assert [s.name for s in empty.signals] == ["audio_rms", "scene_change"]
+    assert empty.windows == without.windows
+
+
+def test_video_shorter_than_one_clip_is_a_clear_error(fixture_video: Path) -> None:
+    with pytest.raises(ValueError, match="shorter than one clip"):
+        score_vod(fixture_video, None, ScoringConfig(window_s=45.0))
+
+
+def test_very_short_video_scores_without_a_length_mismatch(tmp_path: Path) -> None:
+    """A video shorter than the 10 s scene-rate window used to crash in fusion."""
+    short = _make(
+        tmp_path,
+        "short.mp4",
+        ["-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=5",
+         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=16000:duration=5",
+         "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-shortest"],
+    )  # fmt: skip
+    cfg = ScoringConfig(baseline_window_s=3.0, min_baseline_s=1.0, window_s=2.0)
+    result = score_vod(short, None, cfg)
+    assert {len(s.values) for s in result.signals} == {5}
+
+
+@pytest.mark.parametrize(
+    ("toml", "message"),
+    [
+        ("scoring = 5\n", "table"),
+        ("[scoring]\nwindow_s = inf\n", "window_s"),
+        ("[scoring.weights]\naudo_rms = 1.0\n", "audo_rms"),
+        ("[scoring\n", "error"),
+    ],
+)
+def test_cli_score_reports_bad_config_without_a_traceback(
+    toml: str, message: str, tmp_path: Path, fixture_video: Path
+) -> None:
+    config = tmp_path / "bad.toml"
+    config.write_text(toml, encoding="utf-8")
+    result = CliRunner().invoke(cli.app, ["score", str(fixture_video), "--config", str(config)])
+    assert result.exit_code == 1
+    assert message in result.output
+    assert "Traceback" not in result.output
+
+
+def test_cli_score_reports_a_bad_chat_file_without_a_traceback(tmp_path: Path, fixture_video: Path) -> None:
+    chat = tmp_path / "chat.json"
+    chat.write_text("{not json", encoding="utf-8")
+    result = CliRunner().invoke(cli.app, ["score", str(fixture_video), "--chat", str(chat)])
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+
+
 def test_cli_score_prints_json(fixture_video: Path, fixture_chat: Path) -> None:
     config = fixture_video.parent / "fixture.toml"
     result = CliRunner().invoke(

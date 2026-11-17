@@ -51,8 +51,11 @@ def test_scene_series_peaks_where_cuts_cluster() -> None:
     series = scene_change_series(frames, duration_s=60.0, cfg=CFG)
     assert series.name == "scene_change"
     assert series.values.shape == (60,)
-    assert 38 <= int(np.argmax(series.values)) <= 44
-    assert series.values.max() >= 3.0
+    # The 10-bin window around bin i covers i-4 .. i+5, so bins 37..44 each see all three
+    # cuts (40, 41, 42). Exact bounds, so an off-centre window would fail this test.
+    peak = np.flatnonzero(series.values == series.values.max())
+    assert (int(peak[0]), int(peak[-1])) == (37, 44)
+    assert series.values.max() == 3.0
     assert np.all(series.values[:30] == 0.0)
 
 
@@ -85,12 +88,12 @@ def test_every_default_scorer_has_a_default_weight() -> None:
 def test_active_scorers_drops_zero_weight_signals() -> None:
     """This is how ablations work, and it also skips the decode a disabled signal needs."""
     cfg = CFG.model_copy(update={"weights": {"audio_rms": 1.0, "chat_rate": 0.0}})
-    active = active_scorers(DEFAULT_SCORERS, cfg, have_chat=True)
+    active = active_scorers(DEFAULT_SCORERS, cfg, available=frozenset({"audio", "scene", "chat"}))
     assert [s.name for s in active] == ["audio_rms"]
 
 
 def test_active_scorers_drops_chat_signals_without_a_chat_log() -> None:
-    active = active_scorers(DEFAULT_SCORERS, CFG, have_chat=False)
+    active = active_scorers(DEFAULT_SCORERS, CFG, available=frozenset({"audio", "scene"}))
     assert [s.name for s in active] == ["audio_rms", "scene_change"]
 
 

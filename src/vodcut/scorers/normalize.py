@@ -66,8 +66,11 @@ def rolling_robust_z(
     for start in range(min_periods, n, block_rows):  # rows before min_periods stay 0
         stop = min(start + block_rows, n)
         block = past[start:stop]
-        median = np.nanmedian(block, axis=1)
-        mad = np.nanmedian(np.abs(block - median[:, None]), axis=1)
+        # Only the first `window` rows contain NaN padding. Past them, plain median is
+        # exact and much faster: nanmedian falls back to a slow per-row path on wide rows.
+        middle = np.median if start >= window else np.nanmedian
+        median = middle(block, axis=1)
+        mad = middle(np.abs(block - median[:, None]), axis=1)
         scale = np.maximum(MAD_TO_SIGMA * mad, min_scale)
         out[start:stop] = (values[start:stop] - median) / scale
     return out

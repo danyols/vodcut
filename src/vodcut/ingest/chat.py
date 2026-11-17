@@ -80,5 +80,7 @@ def parse_chat(data: object) -> list[ChatMessage]:
 
 
 def load_chat(path: Path) -> list[ChatMessage]:
-    with path.open(encoding="utf-8") as handle:
+    # utf-8-sig also accepts a leading byte-order mark, which Windows tools often write
+    # and which plain utf-8 + json rejects.
+    with path.open(encoding="utf-8-sig") as handle:
         return parse_chat(json.load(handle))

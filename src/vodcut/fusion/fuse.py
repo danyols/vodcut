@@ -82,10 +82,21 @@ def candidate_windows(scores: FloatArray, hop_s: float, window_s: float) -> list
 
 
 def rank_windows(
-    signals: Sequence[SignalSeries], cfg: ScoringConfig, top_k: int | None = None
+    signals: Sequence[SignalSeries],
+    cfg: ScoringConfig,
+    top_k: int | None = None,
+    duration_s: float | None = None,
 ) -> list[Window]:
-    """The whole fusion stage: best non-overlapping clips, strongest first."""
+    """The whole fusion stage: best non-overlapping clips, strongest first.
+
+    ``duration_s`` is the true length of the VOD. The timeline's last bin may be partial
+    (a 40.4 s VOD has 41 bins), so without it the last window could end after the video.
+    """
     fused = fuse(signals, cfg.weights, cfg.z_max)
     scores = window_scores(fused, peak_kernel(cfg.window_bins, cfg.peak_position))
     candidates = candidate_windows(scores, signals[0].hop_s, cfg.window_bins * signals[0].hop_s)
+    if duration_s is not None:
+        candidates = [
+            Window(w.start_s, min(w.end_s, duration_s), w.score) for w in candidates if w.start_s < duration_s
+        ]
     return nms(candidates, cfg.nms_iou, max_keep=top_k)

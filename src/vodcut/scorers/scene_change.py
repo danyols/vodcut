@@ -31,8 +31,11 @@ def scene_change_series(
     cut_times = [time_s for time_s, score in frames if score >= cfg.scene_threshold]
     cuts = bin_counts(cut_times, duration_s, cfg.hop_s)
     rate_bins = max(1, round(cfg.scene_rate_window_s / cfg.hop_s))
-    # Centred moving sum: cuts in the window around each bin.
-    rate = np.convolve(cuts, np.ones(rate_bins), mode="same") if len(cuts) else cuts
+    # Centred moving sum: cuts in the window around each bin. Sliced out of the "full"
+    # convolution by hand, because mode="same" returns the length of the LONGER input,
+    # which is the kernel when the video is shorter than the window.
+    full = np.convolve(cuts, np.ones(rate_bins), mode="full")
+    rate = full[rate_bins // 2 : rate_bins // 2 + len(cuts)]
     z = rolling_robust_z(
         np.asarray(rate, dtype=np.float64),
         window=cfg.baseline_bins,

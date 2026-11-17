@@ -16,6 +16,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -33,8 +34,20 @@ class MediaError(RuntimeError):
 # --- command builders -----------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class MediaInfo:
+    duration_s: float
+    has_audio: bool
+    has_video: bool
+
+
 def duration_command(path: Path) -> list[str]:
-    return ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(path)]
+    """Ask ffprobe for the duration and the type of each stream, as JSON."""
+    return [
+        "ffprobe", "-v", "error",
+        "-show_entries", "format=duration:stream=codec_type",
+        "-of", "json", str(path),
+    ]  # fmt: skip
 
 
 def audio_command(path: Path, sample_rate: int) -> list[str]:
@@ -54,10 +67,14 @@ def audio_command(path: Path, sample_rate: int) -> list[str]:
 def scene_command(path: Path, fps: float, width: int) -> list[str]:
     """Print a scene-change score for each sampled frame.
 
-    The filter order is the optimisation: drop to ``fps`` frames per second first, then
-    shrink to ``width`` pixels, and only then compare frames. Scene detection on a few
-    tiny frames per second is hundreds of times less work than on full 1080p60, and a
-    cut is just as visible at 160 pixels wide.
+    The filter order matters: drop to ``fps`` frames per second first, then shrink to
+    ``width`` pixels, and only then compare frames, so the comparison touches a tiny
+    fraction of the pixels. A cut is just as visible at 160 pixels wide.
+
+    What this does NOT save is decoding: ffmpeg still decodes every frame of the source
+    to produce the few it keeps, and that is expected to dominate on a real 1080p60 VOD.
+    Not yet measured; BENCHMARKS.md (M5) is where it gets a number, and where keyframe-only
+    or hardware decoding would be compared.
     """
     filters = f"fps={fps:g},scale={width}:-2,select='gte(scene,0)',metadata=print:file=-"
     return [
@@ -79,6 +96,18 @@ def parse_duration(ffprobe_json: str) -> float:
     if not duration > 0:
         raise MediaError(f"ffprobe reported a non-positive duration: {duration}")
     return duration
+
+
+def parse_probe(ffprobe_json: str) -> MediaInfo:
+    """Duration plus which kinds of stream the file has.
+
+    Knowing up front that a file has no audio (or no video) lets the pipeline drop the
+    signals that need it, instead of failing halfway through a decode.
+    """
+    duration = parse_duration(ffprobe_json)
+    streams = json.loads(ffprobe_json).get("streams") or []
+    kinds = {stream.get("codec_type") for stream in streams if isinstance(stream, dict)}
+    return MediaInfo(duration_s=duration, has_audio="audio" in kinds, has_video="video" in kinds)
 
 
 def pcm_db_per_hop(read: Callable[[int], bytes], samples_per_hop: int) -> FloatArray:
@@ -105,7 +134,8 @@ def pcm_db_per_hop(read: Callable[[int], bytes], samples_per_hop: int) -> FloatA
     return np.array(levels, dtype=np.float64)
 
 
-_PTS_TIME = re.compile(r"pts_time:([0-9.]+)")
+# ffmpeg prints times with %g, so tiny values come out as "1e-05" and can be negative.
+_PTS_TIME = re.compile(r"pts_time:(-?[0-9.]+(?:[eE][-+]?[0-9]+)?)")
 _SCENE_SCORE = re.compile(r"lavfi\.scene_score=([0-9.]+)")
 
 
@@ -119,7 +149,10 @@ def parse_scene_output(text: str) -> list[tuple[float, float]]:
     for line in text.splitlines():
         time_match = _PTS_TIME.search(line)
         if time_match:
-            pending_time = float(time_match.group(1))
+            try:
+                pending_time = float(time_match.group(1))
+            except ValueError:  # e.g. "1.2.3": skip this frame, keep the rest
+                pending_time = None
             continue
         score_match = _SCENE_SCORE.search(line)
         if score_match and pending_time is not None:
@@ -160,9 +193,13 @@ def _run(command: list[str]) -> str:
     return proc.stdout
 
 
-def probe_duration(path: Path) -> float:
+def probe(path: Path) -> MediaInfo:
     _require_file(path)
-    return parse_duration(_run(duration_command(path)))
+    return parse_probe(_run(duration_command(path)))
+
+
+def probe_duration(path: Path) -> float:
+    return probe(path).duration_s
 
 
 def decode_audio_db(path: Path, hop_s: float, sample_rate: int = 16000) -> FloatArray:
@@ -185,6 +222,9 @@ def decode_audio_db(path: Path, hop_s: float, sample_rate: int = 16000) -> Float
             if proc.stdout is None:  # cannot happen with stdout=PIPE; keeps the type checker honest
                 raise MediaError("ffmpeg produced no stdout pipe")
             levels = pcm_db_per_hop(proc.stdout.read, samples_per_hop)
+        except BaseException:
+            proc.kill()  # do not leave ffmpeg decoding a multi-hour file nobody is reading
+            raise
         finally:
             if proc.stdout is not None:
                 proc.stdout.close()

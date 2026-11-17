@@ -80,9 +80,14 @@ def test_perfectly_steady_chat_does_not_make_small_blips_look_huge() -> None:
 
 def test_no_scores_before_there_is_enough_history() -> None:
     """The first seconds of a VOD have no baseline yet; scoring them is guessing."""
-    chat = chat_at_rate(0, 60, per_second=1) + [ChatMessage(4.5, f"b{i}", "first!") for i in range(40)]
+    chat = chat_at_rate(0, 60, per_second=1)
+    chat += [ChatMessage(9.5, f"b{i}", "first!") for i in range(40)]  # burst in the last warm-up bin
+    chat += [ChatMessage(10.5, f"c{i}", "hi") for i in range(3)]  # 4 messages in the first scored bin
     z = chat_rate_series(chat, duration_s=60.0, cfg=CFG).values
-    assert np.all(z[:10] == 0.0)  # min_baseline_s = 10
+    assert np.all(z[:10] == 0.0)  # min_baseline_s = 10: bins 0-9 have under 10 bins of history
+    # Bin 10 is the first with enough history. Its baseline is bins 0-9: nine 1s and one
+    # 41, so median 1 and MAD 0 (the burst barely moves a median), and z = (4 - 1) / 1.
+    assert z[10] == pytest.approx(3.0)
 
 
 def test_a_spike_is_scored_against_noisy_history_using_the_mad() -> None:

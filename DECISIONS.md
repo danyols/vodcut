@@ -316,3 +316,48 @@ ordinary unit tests.
 **Tradeoff accepted.** The temporary NMS and chat scorer affect results. Any EVAL.md row
 produced with them is labelled, and the eval is re-run with before/after when they are
 replaced. Note that the precision@k metric, the third reserved task, arrives with M2.
+
+---
+
+## D15. Audio scores are held at zero while the baseline is mostly silence
+
+**Problem.** Found in the M1 review. Twitch mutes copyrighted audio, and "starting soon"
+screens are silent. Digital silence is a constant -100 dBFS, so while more than half of the
+5-minute baseline is silent its median is -100 and its MAD is 0. Ordinary speech coming back
+then scores a z of about 70, and the audio signal fills the top clips with "the sound came
+back", which is not a highlight.
+
+**Options.**
+1. Leave it; rely on `z_max` clipping. (The clipped scores still win.)
+2. Remove silent bins from the baseline before taking the median.
+3. Hold the score at 0 for any bin whose baseline is at least half silence.
+
+**Chose.** Option 3 (`audio_rms.silent_fraction_before`, computed with a cumulative sum).
+
+**Why.** With a baseline that is mostly silence there is no trustworthy "normal" to compare
+against, so the honest answer is "no opinion", the same answer as during warm-up. It is a
+few lines, one pass, and does not touch the shared `rolling_robust_z` used by other signals.
+Option 2 is more precise but needs masked medians in the shared routine.
+
+**Tradeoff accepted.** A real highlight in the minutes right after a long muted stretch gets
+no audio score; the chat signals can still find it. The -90 dBFS silence threshold is a
+judgement.
+
+---
+
+## D16. Inputs that do not exist switch their signals off; they do not fail the run
+
+**Problem.** Found in the M1 review. A video with no audio track, an audio-only file, and an
+empty chat log each either crashed mid-decode or quietly shrank every score (all-zero signals
+still took their share of the weights).
+
+**Chose.** Probe the file once for its stream types, treat an empty chat log as no chat, and
+run only the scorers whose inputs exist, logging which were skipped. Weights naming a signal
+that does not exist are an error rather than being ignored.
+
+**Why.** It is the same rule already used for a missing chat log and for a missing GPU:
+degrade and say so. Failing on a typo'd weight, by contrast, is right because that is a
+mistake in the request, not a property of the input.
+
+**Tradeoff accepted.** Scores from a VOD with fewer signals are on the same scale but carry
+less evidence; the output lists which signals ran so that is visible.

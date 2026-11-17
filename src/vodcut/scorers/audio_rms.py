@@ -11,6 +11,7 @@ from vodcut.scorers.normalize import rolling_robust_z
 
 NAME = "audio_rms"
 SILENCE_DBFS = -100.0  # floor, so digital silence is a number and not -infinity
+SILENT_BELOW_DBFS = -90.0  # at or below this a bin is treated as digital silence
 MIN_SCALE_DB = 1.0  # a change smaller than 1 dB is not a meaningful loudness change
 
 
@@ -39,4 +40,23 @@ def audio_rms_series(db_per_hop: FloatArray, cfg: ScoringConfig) -> SignalSeries
         min_scale=MIN_SCALE_DB,
         min_periods=cfg.min_baseline_bins,
     )
+    # Silence guard. Twitch mutes copyrighted audio and "starting soon" screens are silent.
+    # While half or more of the baseline is digital silence, its median is the silence
+    # floor and its MAD is 0, so ordinary audio coming back would score as an enormous
+    # spike. "Louder than silence" is not a highlight: hold the score at 0 until the
+    # baseline is mostly real audio again.
+    z[silent_fraction_before(db_per_hop, cfg.baseline_bins) >= 0.5] = 0.0
     return SignalSeries(NAME, cfg.hop_s, z)
+
+
+def silent_fraction_before(db_per_hop: FloatArray, window: int) -> FloatArray:
+    """For each bin, the fraction of the (up to) ``window`` bins before it that are silent.
+
+    Computed with a cumulative sum, so it is one pass however wide the window is.
+    """
+    silent = np.asarray(db_per_hop) <= SILENT_BELOW_DBFS
+    before = np.concatenate([[0], np.cumsum(silent)])  # before[i] = silent bins in [0, i)
+    index = np.arange(len(silent))
+    start = np.maximum(index - window, 0)
+    count = index - start
+    return np.where(count > 0, (before[index] - before[start]) / np.maximum(count, 1), 0.0)

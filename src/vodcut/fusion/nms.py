@@ -16,9 +16,9 @@ The algorithm (the full specification is tests/student/test_nms_spec.py):
     sort the candidates by score, best first
     kept = []
     for each candidate, best first:
+        stop if max_keep is set and len(kept) == max_keep   (so max_keep=0 keeps nothing)
         if its IoU with every window in `kept` is <= iou_threshold:
             append it to `kept`
-            stop if len(kept) == max_keep
     return kept
 
 What is wrong with the temporary version below: it ignores `iou_threshold` and rejects a

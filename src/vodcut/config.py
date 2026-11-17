@@ -23,7 +23,8 @@ DEFAULT_WEIGHTS: dict[str, float] = {
 
 
 class ScoringConfig(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    # allow_inf_nan=False: `window_s = inf` is valid TOML and passes "greater than 0".
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
     hop_s: float = Field(1.0, gt=0, description="Timeline resolution shared by every signal.")
     baseline_window_s: float = Field(
@@ -83,4 +84,7 @@ def load_scoring_config(path: Path | None) -> ScoringConfig:
         return ScoringConfig()
     with path.open("rb") as handle:
         data = tomllib.load(handle)
-    return ScoringConfig(**data.get("scoring", {}))
+    table = data.get("scoring", {})
+    if not isinstance(table, dict):
+        raise ValueError(f"'scoring' in {path} must be a table ([scoring]), not {type(table).__name__}")
+    return ScoringConfig(**table)

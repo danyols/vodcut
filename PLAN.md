@@ -5,8 +5,8 @@ Status: **approved 2026-11-16**. Working through milestones in order.
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | `doctor`, repo scaffold, test setup | **done** 2026-11-16 (reviewed; ffmpeg + NVENC checks still to be confirmed on this machine once ffmpeg is installed) |
-| M1 | Offline scoring on local file + chat JSON | code done and committed, 265 tests green + 10 student xfails. **Subagent review NOT done yet** (it was cut off by a usage limit on 2026-11-16): run the review, fix findings, then mark done. |
-| M2 | Eval harness against Helix clips | not started |
+| M1 | Offline scoring on local file + chat JSON | **done** 2026-11-16 (reviewed, findings fixed) |
+| M2 | Eval harness against Helix clips | in progress: matching rule, moments, metrics, random baseline done and tested. Still to do: Helix client, VOD/chat download, harness, report, EVAL.md. Real results need Twitch credentials and VOD IDs from Dan. |
 | M3 | Render: NVENC, captions, 9:16 | not started |
 | M4 | Job queue + API | not started |
 | M5 | Benchmarks | not started |
@@ -201,7 +201,7 @@ EVAL.md tables are generated from those files, never typed.
 | Task | Temporary implementation | What the real one must do |
 |---|---|---|
 | `scorers/chat_rate.py` | z-score against the whole-VOD mean | Rolling robust baseline, lag shift, edge handling |
-| `eval/metrics.py: precision_at_k` | Correct on the ordinary case | Edge cases: k > predictions, empty inputs, one moment matched twice |
+| `eval/metrics.py: precision_at_k` | Correct when at least k predictions exist; refuses (raises) otherwise, so it can never report a wrong number | Fewer than k predictions (still divide by k), no predictions, k <= 0 |
 | `fusion/nms.py` | Minimum-gap filter | Greedy NMS on temporal IoU |
 
 Each has a spec test file marked `xfail(strict=True)` with a TODO describing the task. Strict
@@ -262,3 +262,16 @@ Work that does not depend on these continues while they are pending.
   by a dedicated unit test on the command builder and an integration render.
 - **Weak eval result.** Possible, and fine: an honest table showing which signals beat random
   and which do not is a better interview story than an unexplained good number.
+
+## 10. Known limitations carried forward (from the M1 review, not fixed)
+
+- Scene detection still decodes every source frame; expected to dominate scoring time on a
+  real 1080p60 VOD. To be measured in M5, with keyframe-only and NVDEC decode as candidates.
+- Audio and scene detection are two separate passes over the file.
+- `rolling_robust_z` costs rows x window. Fine at the defaults (28,800 x 300 in about 0.6 s);
+  a much wider window or finer hop would want a sliding sorted window.
+- ffmpeg subprocesses have no timeout.
+- `window_s` that is not a multiple of `hop_s` is rounded to whole bins.
+- Chat messages with no commenter all count as one user in the keyword scorer.
+- A chat log that covers only part of the VOD, and the last `chat_lag_s` seconds of every
+  VOD, contribute zeros for the chat signals while still taking their share of the weights.
