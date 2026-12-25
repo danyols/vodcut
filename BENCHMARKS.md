@@ -23,6 +23,29 @@ records in `data/bench/`; nothing there is typed by hand.
 
 <!-- BEGIN GENERATED RESULTS: do not edit by hand -->
 
-No runs yet.
+### Desktop PC, 480p VOD (2026-12-25T08:59:44Z)
+
+Commit `15b1ea8`, config `1e4e0c89965d`. Sample: 10.0 min of 480p video from 7200 s into VOD 2962608313.
+
+- GPU: NVIDIA GeForce RTX 2080, driver 610.88, 8192 MiB
+- CUDA (driver): 13.3
+- CPU: Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz
+- OS: Windows 10.0.26200
+- ffmpeg: 9.1-essentials_build-www.gyan.dev
+- faster-whisper: 1.2.1
+- ctranslate2: 4.9.0
+- Python: 3.11.18
+
+| Stage | How | Video | First run | Median of warm runs | Warm range | Times real time |
+|---|---|---|---|---|---|---|
+| choose clips | default | 600 s | 0.55 s | 0.55 s | 0.54 to 0.55 s | 1092x |
+| choose clips | with scene detection | 600 s | 4.24 s | 4.23 s | 4.17 to 4.28 s | 142x |
+| decode audio | CPU | 600 s | 0.53 s | 0.47 s | 0.47 to 0.49 s | 1274x |
+| scene detection | CPU | 600 s | 3.63 s | 3.72 s | 3.64 to 3.72 s | 162x |
+| scene detection | NVDEC | 600 s | 5.38 s | 4.93 s | 4.92 to 4.97 s | 122x |
+| captions (small) | GPU | 30 s | 3.76 s | 2.07 s | 2.02 to 2.09 s | 14x |
+| captions (small) | CPU | 30 s | 14.52 s | 12.97 s | 12.95 to 13.05 s | 2x |
+| encode 1080x1920 | NVENC | 30 s | 4.01 s | 3.91 s | 3.91 to 3.93 s | 8x |
+| encode 1080x1920 | libx264 | 30 s | 5.48 s | 5.51 s | 5.46 to 5.51 s | 5x |
 
 <!-- END GENERATED RESULTS -->
