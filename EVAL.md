@@ -127,6 +127,46 @@ removed, so the before and after sit one above the other.
 
 <!-- BEGIN GENERATED RESULTS: do not edit by hand -->
 
-No runs yet.
+### first run, default settings (2026-12-25T07:49:11Z)
+
+Commit `5a2257e`, config `d6aa02078698`, dev VODs.
+- VOD 2962608313: ground truth `20261225T063745Z.json` (sha256 `b33318339bca`), 480p video
+- VOD 2967957756: ground truth `20261225T064143Z.json` (sha256 `209e4b913bbd`), 480p video
+- VOD 2964885773: ground truth `20261225T072833Z.json` (sha256 `a216fdf91b88`), 480p video
+
+**Produced with temporary implementations of: chat_rate scorer, nms.** Re-run and record before/after when they are replaced.
+
+**VOD 2962608313**: 3.37 h, 326 usable clips in 113 moments, k = 17, 30 s windows. Moments cover 47% of the VOD; the longest is 209 s. Dropped: 1660 other_video, 1 no_video.
+
+| Method | precision@k | recall | clips returned | note |
+|---|---|---|---|---|
+| fusion | 0.76 | 0.10 | 17 | |
+| audio_rms only | 0.94 | 0.12 | 17 | |
+| chat_rate only | 0.71 | 0.10 | 17 | |
+| keyword_burst only | 0.53 | 0.08 | 17 | |
+| scene_change only | 0.59 | 0.08 | 17 | |
+| random | 0.48 [0.24, 0.71] | 0.07 [0.04, 0.11] | 17 | mean and 95% range over 1000 trials, seed 0 |
+
+**VOD 2967957756**: 5.42 h, 446 usable clips in 163 moments, k = 28, 30 s windows. Moments cover 54% of the VOD; the longest is 452 s. Dropped: 21 other_video.
+
+| Method | precision@k | recall | clips returned | note |
+|---|---|---|---|---|
+| fusion | 0.79 | 0.12 | 28 | |
+| audio_rms only | 0.57 | 0.10 | 28 | |
+| chat_rate only | 0.64 | 0.10 | 28 | |
+| keyword_burst only | 0.68 | 0.09 | 28 | |
+| scene_change only | 0.64 | 0.10 | 28 | |
+| random | 0.55 [0.39, 0.71] | 0.09 [0.06, 0.12] | 28 | mean and 95% range over 1000 trials, seed 0 |
+
+**VOD 2964885773**: 6.13 h, 39 usable clips in 36 moments, k = 31, 30 s windows. Moments cover 6% of the VOD; the longest is 62 s. Dropped: 115 other_video.
+
+| Method | precision@k | recall | clips returned | note |
+|---|---|---|---|---|
+| fusion | 0.13 | 0.11 | 31 | |
+| audio_rms only | 0.26 | 0.17 | 31 | |
+| chat_rate only | 0.13 | 0.11 | 31 | |
+| keyword_burst only | 0.13 | 0.11 | 31 | |
+| scene_change only | 0.06 | 0.06 | 31 | |
+| random | 0.06 [0.00, 0.16] | 0.05 [0.00, 0.14] | 31 | mean and 95% range over 1000 trials, seed 0 |
 
 <!-- END GENERATED RESULTS -->
