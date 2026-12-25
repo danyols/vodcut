@@ -1,0 +1,161 @@
+"""Downloading a VOD (yt-dlp) and its chat replay (TwitchDownloaderCLI).
+
+Files land in ``<data>/vods/<video_id>/``. Each tool writes to a ``.partial`` name that is
+renamed once the tool has succeeded and the result has been checked, so a file under its
+final name is always complete. That makes a download safe to repeat: finished files are
+skipped, and yt-dlp resumes an interrupted one.
+
+The chat replay comes from an unofficial Twitch endpoint that can change without notice,
+so the log is parsed before it is accepted.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from vodcut.doctor import TWITCH_DOWNLOADER_URL
+from vodcut.ingest import media
+from vodcut.ingest.chat import load_chat
+
+logger = logging.getLogger("vodcut.download")
+
+MAX_START_S = 1.0  # one timeline bin; audio codecs start a few ms late, which is harmless
+CONCURRENT_FRAGMENTS = 4  # a VOD is thousands of small segments; fetching one at a time is slow
+
+# Runs a command and returns its exit code. Raises FileNotFoundError if it is not installed.
+Runner = Callable[[list[str]], int]
+
+
+class DownloadError(RuntimeError):
+    """A download did not produce a usable file. The message says why."""
+
+
+@dataclass(frozen=True)
+class VodPaths:
+    video: Path
+    chat: Path
+
+
+def vod_paths(data_dir: Path, video_id: str) -> VodPaths:
+    folder = data_dir / "vods" / video_id
+    return VodPaths(video=folder / "video.mp4", chat=folder / "chat.json")
+
+
+_VOD = re.compile(r"(?:(?:https?://)?(?:www\.|m\.)?twitch\.tv/videos/|v)?([0-9]+)/?(?:[?#].*)?")
+
+
+def parse_video_id(text: str) -> str:
+    """The numeric ID from a VOD ID or URL.
+
+    Only digits get through: the ID becomes a directory name and part of a command.
+    """
+    match = _VOD.fullmatch(text.strip())
+    if match is None:
+        raise ValueError(f"not a Twitch VOD ID or URL: {text!r}")
+    return match.group(1)
+
+
+# --- command builders -----------------------------------------------------------------
+
+
+def video_command(video_id: str, output: Path, max_height: int | None) -> list[str]:
+    """yt-dlp from this environment (so the locked version), whatever is on PATH.
+
+    --ignore-config: a personal yt-dlp config must not change what an eval runs on.
+    """
+    quality = "best" if max_height is None else f"best[height<={max_height}]/worst"
+    return [
+        sys.executable, "-m", "yt_dlp",
+        "--ignore-config", "--no-playlist",
+        "--concurrent-fragments", str(CONCURRENT_FRAGMENTS),
+        "--format", quality,
+        "--output", str(output).replace("%", "%%"),  # --output is a template
+        f"https://www.twitch.tv/videos/{video_id}",
+    ]  # fmt: skip
+
+
+def chat_command(video_id: str, output: Path) -> list[str]:
+    # Without --collision the tool asks what to do about an existing file, and waits.
+    return [
+        "TwitchDownloaderCLI", "chatdownload",
+        "--id", video_id,
+        "--output", str(output),
+        "--collision", "Overwrite",
+    ]  # fmt: skip
+
+
+# --- runners --------------------------------------------------------------------------
+
+
+def run_visible(args: list[str]) -> int:
+    """Run a tool with its progress shown on stderr; stdout is reserved for our own JSON."""
+    logger.info("running: %s", subprocess.list2cmdline(args))
+    return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=sys.stderr, check=False).returncode
+
+
+def _fetch(tool: str, args: list[str], partial: Path, run: Runner) -> None:
+    partial.parent.mkdir(parents=True, exist_ok=True)
+    code = run(args)
+    if code != 0:
+        raise DownloadError(f"{tool} failed with exit code {code}; its own message is above")
+    if not partial.is_file():
+        raise DownloadError(f"{tool} reported success but wrote no file at {partial}")
+
+
+def rebase_timestamps(path: Path) -> None:
+    """Make the file's timestamps start at 0, if they do not already.
+
+    Twitch's segments keep the clock of the live stream, so a joined fragmented MP4 can
+    start at 60 s or so, and its reported duration then includes that gap. Everything
+    downstream takes 0 as the start of the VOD. Needs free space for a second copy.
+    """
+    if media.probe(path).start_s <= MAX_START_S:
+        return
+    rebased = path.with_name(f"{path.stem}.rebased{path.suffix}")
+    media.remux(path, rebased)
+    rebased.replace(path)
+
+
+def download_video(
+    video_id: str,
+    target: Path,
+    max_height: int | None = None,
+    run: Runner = run_visible,
+    finish: Callable[[Path], None] = rebase_timestamps,
+) -> bool:
+    """Download the VOD to ``target``. Returns False if it was already there."""
+    if target.exists():
+        return False
+    partial = target.with_name(f"{target.stem}.partial{target.suffix}")
+    _fetch("yt-dlp", video_command(video_id, partial, max_height), partial, run)
+    finish(partial)
+    partial.replace(target)
+    return True
+
+
+def download_chat(video_id: str, target: Path, run: Runner = run_visible) -> bool:
+    """Download the chat replay to ``target``. Returns False if it was already there."""
+    if target.exists():
+        return False
+    partial = target.with_name(f"{target.stem}.partial{target.suffix}")
+    try:
+        _fetch("TwitchDownloaderCLI", chat_command(video_id, partial), partial, run)
+    except FileNotFoundError as exc:
+        raise DownloadError(
+            f"TwitchDownloaderCLI is not on PATH; get it from {TWITCH_DOWNLOADER_URL}, "
+            "or use --no-chat to skip the chat replay"
+        ) from exc
+    try:
+        messages = load_chat(partial)
+    except ValueError as exc:  # includes malformed JSON
+        raise DownloadError(f"the downloaded chat log {partial} is not usable: {exc}") from exc
+    if not messages:
+        logger.warning("the chat replay of VOD %s has no messages", video_id)
+    partial.replace(target)
+    return True

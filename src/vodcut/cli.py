@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 
 import typer
@@ -10,9 +13,32 @@ from dotenv import find_dotenv, load_dotenv
 
 from vodcut import __version__, doctor
 from vodcut.config import load_scoring_config
+from vodcut.eval.ground_truth import merge_moments, usable_clips
+from vodcut.eval.harness import MIN_USABLE_CLIPS
+from vodcut.eval.helix import HelixClient, HelixError
+from vodcut.eval.report import (
+    append_to_eval_md,
+    check_eval_md,
+    git_state,
+    render_run,
+    run_record,
+    write_run,
+)
+from vodcut.eval.run import check_duration, evaluate_inputs, prepare_vod
+from vodcut.eval.snapshot import take_snapshot, write_snapshot
+from vodcut.ingest import media
 from vodcut.ingest.chat import load_chat
+from vodcut.ingest.download import (
+    DownloadError,
+    download_chat,
+    download_video,
+    parse_video_id,
+    vod_paths,
+)
 from vodcut.ingest.media import MediaError
-from vodcut.pipeline import score_vod
+from vodcut.pipeline import check_weights, score_vod
+from vodcut.scorers.registry import DEFAULT_SCORERS
+from vodcut.timing import StageTiming, stage
 
 DEFAULT_REDIS_URL = "redis://127.0.0.1:6379/0"
 
@@ -84,3 +110,134 @@ def score_command(
         "timings": [{"stage": t.name, "seconds": round(t.seconds, 4)} for t in result.timings],
     }
     typer.echo(json.dumps(payload, indent=2))
+
+
+DATA_DIR_OPTION = typer.Option(Path("data"), "--data-dir", help="Where VODs, snapshots and runs are kept.")
+
+
+class Split(StrEnum):
+    dev = "dev"
+    test = "test"
+
+
+@app.command("download")
+def download_command(
+    vod: str = typer.Argument(..., help="Twitch VOD ID or URL."),
+    max_height: int | None = typer.Option(
+        None, "--max-height", min=1, help="Cap the resolution, e.g. 480: enough for scoring, far smaller."
+    ),
+    chat: bool = typer.Option(True, "--chat/--no-chat", help="Also download the chat replay."),
+    data_dir: Path = DATA_DIR_OPTION,
+) -> None:
+    """Download a VOD and its chat replay into data/vods/<id>/. Finished files are kept."""
+    timings: list[StageTiming] = []
+    try:
+        video_id = parse_video_id(vod)
+        paths = vod_paths(data_dir, video_id)
+        # Chat first: it is small, and a missing tool shows up before a multi-GB download.
+        if chat:
+            with stage("download_chat", sink=timings):
+                fresh = download_chat(video_id, paths.chat)
+            if not fresh:
+                typer.echo(f"already downloaded: {paths.chat}", err=True)
+        with stage("download_video", sink=timings):
+            fresh = download_video(video_id, paths.video, max_height)
+        if not fresh:
+            typer.echo(f"already downloaded: {paths.video} (delete it to change resolution)", err=True)
+    except (DownloadError, MediaError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    payload = {
+        "video_id": video_id,
+        "video": str(paths.video),
+        "chat": str(paths.chat) if paths.chat.exists() else None,
+        "timings": [{"stage": t.name, "seconds": round(t.seconds, 4)} for t in timings],
+    }
+    typer.echo(json.dumps(payload, indent=2))
+
+
+def _helix_from_env() -> HelixClient:
+    client_id = os.environ.get("TWITCH_CLIENT_ID", "").strip()
+    client_secret = os.environ.get("TWITCH_CLIENT_SECRET", "").strip()
+    if not client_id or not client_secret:
+        raise ValueError("set TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET in .env (see .env.example)")
+    return HelixClient(client_id, client_secret)
+
+
+@app.command("snapshot")
+def snapshot_command(
+    vods: list[str] = typer.Argument(..., help="Twitch VOD IDs or URLs."),
+    data_dir: Path = DATA_DIR_OPTION,
+) -> None:
+    """Save each VOD's viewer clips from Twitch as ground truth, and say if there are enough."""
+    try:
+        video_ids = [parse_video_id(vod) for vod in vods]
+        helix = _helix_from_env()
+        for video_id in video_ids:
+            with stage("snapshot"):
+                snapshot = take_snapshot(helix, video_id, datetime.now(UTC))
+            path = write_snapshot(snapshot, data_dir / "helix")
+            clips, dropped = usable_clips(snapshot.clips, video_id)
+            summary = {
+                "video_id": video_id,
+                "snapshot": str(path),
+                "duration_s": snapshot.video.duration_s,
+                "usable_clips": len(clips),
+                "moments": len(merge_moments(clips)),
+                "dropped": dropped,
+                "eligible": len(clips) >= MIN_USABLE_CLIPS,
+            }
+            typer.echo(json.dumps(summary))  # one line per VOD, as each one is saved
+    except (HelixError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+@app.command("eval")
+def eval_command(
+    vods: list[str] = typer.Argument(..., help="VOD IDs already fetched with `download` and `snapshot`."),
+    label: str = typer.Option(..., "--label", help="What this run is, e.g. 'real NMS'. Shown in EVAL.md."),
+    split: Split = typer.Option(..., "--split", help="dev: used for tuning. test: held out."),
+    config: Path | None = typer.Option(None, "--config", help="TOML file with a [scoring] table."),
+    chat: bool = typer.Option(True, "--chat/--no-chat", help="Use the chat signals."),
+    data_dir: Path = DATA_DIR_OPTION,
+    eval_md: Path = typer.Option(Path("EVAL.md"), "--eval-md", help="Report to append the results to."),
+) -> None:
+    """Compare vodcut's clips with viewers' clips; record the run and append it to EVAL.md."""
+    try:
+        video_ids = [parse_video_id(vod) for vod in vods]
+        if len(set(video_ids)) != len(video_ids):
+            raise ValueError("the same VOD is listed twice")
+        cfg = load_scoring_config(config)
+        check_weights(DEFAULT_SCORERS, cfg)
+        check_eval_md(eval_md)
+        prepared = [prepare_vod(data_dir, video_id, use_chat=chat) for video_id in video_ids]
+        for inputs in prepared:
+            file_s = media.probe_duration(inputs.video)
+            check_duration(inputs.video_id, file_s, inputs.twitch_duration_s)
+        # Read before scoring: the code that runs is the code as it is now, not at the end.
+        sha, dirty = git_state(Path(__file__).parent)
+
+        results = []
+        for inputs in prepared:
+            typer.echo(f"evaluating VOD {inputs.video_id}", err=True)
+            with stage("eval_vod"):
+                results.append(evaluate_inputs(inputs, cfg))
+        record = run_record(
+            [result for result, _ in results],
+            cfg,
+            git_sha=sha,
+            git_dirty=dirty,
+            timestamp=f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
+            label=label,
+            split=split.value,
+            inputs=[entry for _, entry in results],
+        )
+        path = write_run(record, data_dir / "eval")
+        section = render_run(record)
+        append_to_eval_md(eval_md, section)
+    except (MediaError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(section)
+    typer.echo(f"run record: {path}", err=True)

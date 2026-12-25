@@ -2,9 +2,18 @@
 
 How vodcut's clip suggestions are measured, why the rules are what they are, and the results.
 
-**Status: no real results yet.** The harness is built and tested on synthetic data. Real
-numbers need Twitch API credentials and a set of VODs (see PLAN.md, section 8). Nothing below
-the "Results" heading is typed by hand: it is generated from run records in `data/eval/`.
+Nothing below the "Results" heading is typed by hand: it is generated from run records in
+`data/eval/`. If it says there are no runs yet, there are no real results.
+
+## Running it
+
+    uv run vodcut snapshot <vod> <vod> ...                  # save ground truth; do this first, it expires
+    uv run vodcut download <vod> --max-height 480           # video + chat, once per VOD
+    uv run vodcut eval <id> <id> ... --split dev --label "what this run is"
+
+`eval` never contacts Twitch. It uses the newest snapshot of each VOD, and records that
+snapshot's name and hash with the results. Use the same `--max-height` for every VOD and every
+run being compared, because scene detection reads the picture.
 
 ## The question
 
@@ -24,6 +33,14 @@ Viewer-created clips from the Twitch Helix API (`Get Clips`), filtered to the ta
   most, so a slice that comes back full is split and re-queried.
 - The raw API responses are saved under `data/helix/`. Ground truth disappears when Twitch
   deletes the VOD, and the snapshot is what lets a result be reproduced later.
+
+- Snapshots are never overwritten. Clips lose their link to a VOD when Twitch deletes it, so a
+  later snapshot can hold less than an earlier one.
+- The run is refused if the video file and Twitch disagree on the VOD's length by more than
+  60 s: k and the random baseline depend on length, and clips past the end of a truncated file
+  could never be found.
+- The run is also refused if the chat log is missing, unless `--no-chat` is given. The results
+  then list the signals that could not run.
 
 **Moments.** Overlapping clips are merged into one *moment*. Thirty viewers clipping the same
 play is one thing found, not thirty. Without merging, recall would mostly measure whether the
@@ -76,7 +93,8 @@ runtime, random scores about 0.33 precision, and a method scoring 0.40 has found
 ## Tuning without fooling ourselves
 
 Weights and the chat lag are tuned on **dev VODs** only. Headline numbers come from **held-out
-VODs** that were not looked at while tuning. Every run records which VODs it used.
+VODs** that were not looked at while tuning. `--split dev|test` is required, and every run
+records it along with the VODs used.
 
 ## What these numbers cannot tell you
 

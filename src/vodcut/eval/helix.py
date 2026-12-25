@@ -79,7 +79,12 @@ def httpx_transport(method: str, url: str, params: dict[str, Any], headers: dict
     import httpx
 
     try:
-        reply = httpx.request(method, url, params=params, headers=headers, timeout=30.0)
+        if method == "POST":
+            # The token request carries the client secret. httpx logs request URLs, so it
+            # goes in the form body, never the query string.
+            reply = httpx.request(method, url, data=params, headers=headers, timeout=30.0)
+        else:
+            reply = httpx.request(method, url, params=params, headers=headers, timeout=30.0)
     except httpx.HTTPError as exc:
         raise HelixError(f"could not reach Twitch: {exc}") from exc
     try:

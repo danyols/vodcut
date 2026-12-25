@@ -39,14 +39,29 @@ class MediaInfo:
     duration_s: float
     has_audio: bool
     has_video: bool
+    start_s: float = 0.0  # timestamp of the first sample; not 0 in some Twitch downloads
 
 
 def duration_command(path: Path) -> list[str]:
     """Ask ffprobe for the duration and the type of each stream, as JSON."""
     return [
         "ffprobe", "-v", "error",
-        "-show_entries", "format=duration:stream=codec_type",
+        "-show_entries", "format=duration,start_time:stream=codec_type",
         "-of", "json", str(path),
+    ]  # fmt: skip
+
+
+def remux_command(source: Path, target: Path) -> list[str]:
+    """Copy the first video and audio track into a new file whose timestamps start at 0.
+
+    No re-encode (``-c copy``), so it is limited by disk speed and loses nothing. The
+    ``?`` makes each track optional.
+    """
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(source),
+        "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy",
+        str(target),
     ]  # fmt: skip
 
 
@@ -105,9 +120,16 @@ def parse_probe(ffprobe_json: str) -> MediaInfo:
     signals that need it, instead of failing halfway through a decode.
     """
     duration = parse_duration(ffprobe_json)
-    streams = json.loads(ffprobe_json).get("streams") or []
+    data = json.loads(ffprobe_json)
+    try:
+        start = float(data["format"].get("start_time", 0.0))
+    except (TypeError, ValueError):  # ffprobe writes "N/A" when it does not know
+        start = 0.0
+    streams = data.get("streams") or []
     kinds = {stream.get("codec_type") for stream in streams if isinstance(stream, dict)}
-    return MediaInfo(duration_s=duration, has_audio="audio" in kinds, has_video="video" in kinds)
+    return MediaInfo(
+        duration_s=duration, has_audio="audio" in kinds, has_video="video" in kinds, start_s=start
+    )
 
 
 def pcm_db_per_hop(read: Callable[[int], bytes], samples_per_hop: int) -> FloatArray:
@@ -239,3 +261,8 @@ def decode_audio_db(path: Path, hop_s: float, sample_rate: int = 16000) -> Float
 def scene_frames(path: Path, fps: float, width: int = 160) -> list[tuple[float, float]]:
     _require_file(path)
     return parse_scene_output(_run(scene_command(path, fps, width)))
+
+
+def remux(source: Path, target: Path) -> None:
+    _require_file(source)
+    _run(remux_command(source, target))

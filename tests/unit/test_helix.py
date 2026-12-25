@@ -10,9 +10,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpx
 import pytest
 
-from vodcut.eval.helix import HelixClient, HelixError, Response, parse_twitch_duration
+from vodcut.eval.helix import HelixClient, HelixError, Response, httpx_transport, parse_twitch_duration
 
 T0 = datetime(2026, 11, 1, 12, 0, tzinfo=UTC)
 
@@ -149,6 +150,25 @@ def test_bad_credentials_are_a_clear_error() -> None:
     helix = HelixClient("id", "wrong", transport=reject, clock=fake.clock, sleep=fake.sleep)
     with pytest.raises(HelixError, match="TWITCH_CLIENT_ID"):
         helix.get_video("111")
+
+
+def test_client_secret_is_sent_in_the_body_never_in_the_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """httpx logs every request URL at INFO, so a secret in the query string ends up in logs."""
+    seen: list[httpx.Request] = []
+
+    def fake_request(method: str, url: str, **kwargs: Any) -> httpx.Response:
+        kwargs.pop("timeout")
+        request = httpx.Request(method, url, **kwargs)
+        seen.append(request)
+        return httpx.Response(200, json={}, headers={"Ratelimit-Reset": "5"}, request=request)
+
+    monkeypatch.setattr(httpx, "request", fake_request)
+    httpx_transport("POST", "https://id.example/token", {"client_secret": "s3cret"}, {})
+    reply = httpx_transport("GET", "https://api.example/videos", {"id": "1"}, {})
+    assert "s3cret" not in str(seen[0].url)
+    assert b"client_secret=s3cret" in seen[0].content
+    assert str(seen[1].url) == "https://api.example/videos?id=1"
+    assert reply.headers["ratelimit-reset"] == "5"
 
 
 # --- video ----------------------------------------------------------------------------

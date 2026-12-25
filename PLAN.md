@@ -6,7 +6,7 @@ Status: **approved 2026-11-16**. Working through milestones in order.
 |---|---|---|
 | M0 | `doctor`, repo scaffold, test setup | **done** 2026-11-16 (reviewed; ffmpeg + NVENC checks still to be confirmed on this machine once ffmpeg is installed) |
 | M1 | Offline scoring on local file + chat JSON | **done** 2026-11-16 (reviewed, findings fixed) |
-| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client (fake transport only; **not yet run against the real Twitch API**), harness with ablations, report generator, EVAL.md rules. Still to do: VOD/chat download, ground-truth snapshot files, `vodcut eval` command, chat-lag sweep, subagent review. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
+| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client (fake transport only; **not yet run against the real Twitch API**), harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (fake Helix only), `vodcut eval` (on the fixture). Still to do: chat-lag sweep, subagent review. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
 | M3 | Render: NVENC, captions, 9:16 | not started |
 | M4 | Job queue + API | not started |
 | M5 | Benchmarks | not started |
@@ -275,3 +275,7 @@ Work that does not depend on these continues while they are pending.
 - Chat messages with no commenter all count as one user in the keyword scorer.
 - A chat log that covers only part of the VOD, and the last `chat_lag_s` seconds of every
   VOD, contribute zeros for the chat signals while still taking their share of the weights.
+- `vodcut score` on a fragmented MP4 whose timestamps do not start at 0 overstates its length.
+  `vodcut download` fixes such files (DECISIONS.md D18); files from elsewhere are not checked.
+- Every eval run decodes each VOD again. Caching the decoded audio levels and scene scores
+  would make re-runs after a scoring change much faster.

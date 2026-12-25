@@ -13,13 +13,17 @@ import json
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from vodcut.config import ScoringConfig
 from vodcut.eval.harness import MIN_USABLE_CLIPS, VodEval, temporary_components
 
+if TYPE_CHECKING:
+    from vodcut.eval.run import InputRecord
+
 BEGIN_MARKER = "<!-- BEGIN GENERATED RESULTS: do not edit by hand -->"
 END_MARKER = "<!-- END GENERATED RESULTS -->"
+NO_RUNS = "No runs yet."  # placeholder inside the generated block until the first run
 
 
 def config_hash(cfg: ScoringConfig) -> str:
@@ -29,7 +33,12 @@ def config_hash(cfg: ScoringConfig) -> str:
 
 
 def git_state(repo: Path) -> tuple[str, bool]:
-    """(short commit hash, whether there are uncommitted changes). ("unknown", True) off git."""
+    """(short commit hash, whether there are uncommitted changes). ("unknown", True) off git.
+
+    EVAL.md is ignored: every run appends to it, so counting it would mark each run after
+    the first as dirty although the code is exactly the commit. ``:(top)`` makes the check
+    cover the whole repository even when ``repo`` is a directory inside it.
+    """
 
     def git(*args: str) -> str:
         return subprocess.run(
@@ -37,7 +46,10 @@ def git_state(repo: Path) -> tuple[str, bool]:
         ).stdout.strip()
 
     try:
-        return git("rev-parse", "--short", "HEAD"), bool(git("status", "--porcelain", "--untracked-files=no"))
+        changes = git(
+            "status", "--porcelain", "--untracked-files=no", "--", ":(top)", ":(top,exclude)EVAL.md"
+        )
+        return git("rev-parse", "--short", "HEAD"), bool(changes)
     except (OSError, subprocess.CalledProcessError):
         return "unknown", True
 
@@ -49,15 +61,19 @@ def run_record(
     git_dirty: bool,
     timestamp: str,
     label: str,
+    split: str = "unspecified",
+    inputs: Sequence[InputRecord] = (),
 ) -> dict[str, Any]:
     return {
         "label": label,
+        "split": split,
         "timestamp": timestamp,
         "git_sha": git_sha,
         "git_dirty": git_dirty,
         "config_hash": config_hash(cfg),
         "config": cfg.model_dump(mode="json"),
         "temporary_components": temporary_components(),
+        "inputs": [dataclasses.asdict(entry) for entry in inputs],
         "vods": [dataclasses.asdict(vod) for vod in vods],
     }
 
@@ -80,8 +96,18 @@ def render_run(record: dict[str, Any]) -> str:
     lines = [
         f"### {record['label']} ({record['timestamp']})",
         "",
-        f"Commit `{sha}`, config `{record['config_hash']}`.",
+        f"Commit `{sha}`, config `{record['config_hash']}`, {record['split']} VODs.",
     ]
+    for entry in record["inputs"]:
+        line = (
+            f"- VOD {entry['video_id']}: ground truth `{entry['snapshot']}` "
+            f"(sha256 `{entry['snapshot_sha256']}`)"
+        )
+        if entry["signals_missing"]:
+            line += f"; signals that could not run: {', '.join(entry['signals_missing'])}"
+        lines.append(line)
+    if record["inputs"]:
+        lines.append("")
     temporary = record["temporary_components"]
     if temporary:
         lines.append(
@@ -116,11 +142,24 @@ def render_run(record: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def append_to_eval_md(path: Path, section: str) -> None:
-    """Add a rendered run to EVAL.md, after earlier runs, inside the generated block."""
+def check_eval_md(path: Path) -> str:
+    """EVAL.md's text, or an error if results could not be added to it.
+
+    Called before a run starts too, so that hours of scoring are not lost to a bad path.
+    """
+    if not path.is_file():
+        raise ValueError(f"{path} not found; run from the repository root or pass --eval-md")
     text = path.read_text(encoding="utf-8")
     if BEGIN_MARKER not in text or END_MARKER not in text:
         raise ValueError(f"{path} is missing the generated-results marker comments")
-    head, tail = text.split(END_MARKER, 1)
-    updated = f"{head.rstrip()}\n\n{section.strip()}\n\n{END_MARKER}{tail}"
+    return text
+
+
+def append_to_eval_md(path: Path, section: str) -> None:
+    """Add a rendered run to EVAL.md, after earlier runs, inside the generated block."""
+    before, block = check_eval_md(path).split(BEGIN_MARKER, 1)
+    earlier, tail = block.split(END_MARKER, 1)
+    earlier = earlier.replace(NO_RUNS, "").strip()
+    parts = [f"{before}{BEGIN_MARKER}", earlier, section.strip(), f"{END_MARKER}{tail}"]
+    updated = "\n\n".join(part for part in parts if part)
     path.write_text(updated, encoding="utf-8", newline="\n")

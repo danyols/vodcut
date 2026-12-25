@@ -361,3 +361,65 @@ mistake in the request, not a property of the input.
 
 **Tradeoff accepted.** Scores from a VOD with fewer signals are on the same scale but carry
 less evidence; the output lists which signals ran so that is visible.
+
+---
+
+## D17. Ground truth is an append-only snapshot, and the eval runs offline
+
+**Problem.** Clips lose their link to a VOD when Twitch deletes it, and new clips keep arriving
+until then. Asking Twitch during an eval would give a different answer each time.
+
+**Options.**
+1. Query Twitch in every eval run.
+2. Save one filtered file per VOD and overwrite it on refresh.
+3. Save the raw API objects in a new timestamped file each time.
+
+**Chose.** Option 3. `vodcut snapshot` is the only command that calls Helix. `vodcut eval` reads
+the newest snapshot and records its name and hash.
+
+**Why.** A before/after comparison is only about the code if the ground truth is identical, and
+the hash proves that it was. Raw objects let a changed filtering rule be applied to old
+snapshots. Overwriting could replace good data with a snapshot taken after the VOD expired.
+
+**Tradeoff accepted.** Taking a new snapshot between two runs changes the ground truth. The
+recorded hash shows it, but nothing prevents it. Files also hold the broadcaster's clips from
+other VODs.
+
+---
+
+## D18. Downloads are checked and re-based before they are accepted
+
+**Problem.** Found by downloading a real VOD. Twitch's fragmented MP4 segments keep the live
+stream's clock: a 148 s VOD had timestamps starting at 62 s, and ffprobe reported 211 s. That
+changes k, the random baseline, and pads every signal with a minute of nothing.
+
+**Options.**
+1. Subtract the start time from the duration in `probe`. Wrong for ordinary files, where
+   ffprobe's duration already excludes it.
+2. Measure the length by decoding. Slow, and every other tool would still see the wrong length.
+3. Copy the streams into a new file that starts at 0 (`ffmpeg -c copy`), only when needed.
+
+**Chose.** Option 3, on a `.partial` file that gets its final name last.
+
+**Why.** It fixes the file once, for every later stage, with no re-encode. The rename means a
+file under its final name is always complete, so a repeated command can skip it. Chat is parsed
+before it is accepted for the same reason: its endpoint is unofficial and may change.
+
+**Tradeoff accepted.** Disk space for two copies of the VOD while it is copied.
+
+---
+
+## D19. `vodcut eval` refuses doubtful inputs, and checks them all before decoding
+
+**Problem.** Decoding a long VOD is slow, and several input mistakes (a truncated file, no chat
+log, a snapshot taken mid-stream) would not crash. They would give a plausible wrong number.
+
+**Options.** Warn and continue, as `vodcut score` does (D16); or stop.
+
+**Chose.** Stop, before the first decode, for every VOD in the run. Leaving out chat has to be
+asked for with `--no-chat`, and `--split` has no default.
+
+**Why.** `score` serves someone who wants clips from whatever they have. An eval result is kept
+and quoted, so a wrong one costs more than a refused one.
+
+**Tradeoff accepted.** One bad VOD blocks the whole run until it is fixed or left out.

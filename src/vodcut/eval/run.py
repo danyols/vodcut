@@ -1,0 +1,103 @@
+"""One eval run: gather each VOD's files, score it, compare with the ground truth.
+
+Decoding a VOD takes minutes, so everything that can be wrong with the inputs is checked
+for every VOD (``prepare_vod``) before the first one is decoded.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+
+from vodcut.config import ScoringConfig
+from vodcut.eval.ground_truth import Clip, usable_clips
+from vodcut.eval.harness import VodEval, evaluate_vod
+from vodcut.eval.snapshot import latest_snapshot_path, load_snapshot
+from vodcut.ingest.chat import load_chat
+from vodcut.ingest.download import vod_paths
+from vodcut.pipeline import score_vod
+
+# How far the file's length may be from Twitch's figure for the VOD. Covers rounding and a
+# trailing segment; anything larger means the two do not describe the same recording.
+DURATION_TOLERANCE_S = 60.0
+
+
+@dataclass(frozen=True)
+class VodInputs:
+    video_id: str
+    video: Path
+    chat: Path | None
+    twitch_duration_s: float
+    snapshot_name: str
+    snapshot_sha256: str
+    clips: list[Clip]
+    dropped: dict[str, int]
+
+
+@dataclass(frozen=True)
+class InputRecord:
+    """What a VOD's numbers were computed from. Stored in the run record."""
+
+    video_id: str
+    snapshot: str
+    snapshot_sha256: str
+    signals_missing: list[str]  # weighted signals that could not run on this VOD
+
+
+def prepare_vod(data_dir: Path, video_id: str, use_chat: bool) -> VodInputs:
+    paths = vod_paths(data_dir, video_id)
+    if not paths.video.is_file():
+        raise ValueError(f"{paths.video} not found; run: vodcut download {video_id}")
+    if use_chat and not paths.chat.is_file():
+        raise ValueError(
+            f"{paths.chat} not found; run: vodcut download {video_id}, "
+            "or pass --no-chat to evaluate without the chat signals"
+        )
+    snapshot_path = latest_snapshot_path(data_dir / "helix", video_id)
+    snapshot = load_snapshot(snapshot_path)
+    if snapshot.video.id != video_id:
+        raise ValueError(f"{snapshot_path} describes VOD {snapshot.video.id}, not {video_id}")
+    clips, dropped = usable_clips(snapshot.clips, video_id)
+    if not clips:
+        raise ValueError(f"VOD {video_id} has no usable clips in {snapshot_path} (dropped: {dropped})")
+    return VodInputs(
+        video_id=video_id,
+        video=paths.video,
+        chat=paths.chat if use_chat else None,
+        twitch_duration_s=float(snapshot.video.duration_s),
+        snapshot_name=snapshot_path.name,
+        snapshot_sha256=hashlib.sha256(snapshot_path.read_bytes()).hexdigest()[:12],
+        clips=clips,
+        dropped=dropped,
+    )
+
+
+def check_duration(video_id: str, file_s: float, twitch_s: float) -> None:
+    """Refuse a file that does not cover the same stretch of time as the ground truth.
+
+    k and the random baseline depend on the length, and clips beyond the end of the file
+    could never be found, so the numbers would be wrong with nothing to show it.
+    """
+    if abs(file_s - twitch_s) <= DURATION_TOLERANCE_S:
+        return
+    cause = (
+        "the download is incomplete"
+        if file_s < twitch_s
+        else f"the snapshot was taken before the stream ended; run: vodcut snapshot {video_id}"
+    )
+    raise ValueError(
+        f"VOD {video_id}: the file is {file_s:.0f}s long but Twitch reported {twitch_s:.0f}s. "
+        f"Probably {cause}"
+    )
+
+
+def evaluate_inputs(inputs: VodInputs, cfg: ScoringConfig) -> tuple[VodEval, InputRecord]:
+    messages = load_chat(inputs.chat) if inputs.chat is not None else None
+    scored = score_vod(inputs.video, messages, cfg)
+    result = evaluate_vod(
+        inputs.video_id, scored.signals, inputs.clips, scored.duration_s, cfg, inputs.dropped
+    )
+    ran = {signal.name for signal in scored.signals}
+    missing = sorted(name for name, weight in cfg.weights.items() if weight > 0 and name not in ran)
+    return result, InputRecord(inputs.video_id, inputs.snapshot_name, inputs.snapshot_sha256, missing)
