@@ -5,3 +5,10 @@ baseline_window_s = 10.0
 min_baseline_s = 4.0
 chat_lag_s = 3.0
 window_s = 6.0
+
+# All four signals, so that the tests cover scene detection, which is off by default.
+[scoring.weights]
+audio_rms = 1.0
+chat_rate = 1.0
+keyword_burst = 1.0
+scene_change = 0.5

@@ -18,7 +18,9 @@ DEFAULT_WEIGHTS: dict[str, float] = {
     "audio_rms": 1.0,
     "chat_rate": 1.0,
     "keyword_burst": 1.0,
-    "scene_change": 0.5,
+    # Off, so the picture is not even decoded: that took most of the scoring time and did not
+    # improve the clips (DECISIONS.md D33).
+    "scene_change": 0.0,
 }
 
 

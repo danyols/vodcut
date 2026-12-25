@@ -683,3 +683,25 @@ than half a second, so a narrow correction is enough.
 
 **Tradeoff accepted.** Recognition takes about twice as long for those clips. A word that the two
 passes hear differently is not corrected.
+
+---
+
+## D33. Scene detection is off by default
+
+**Problem.** In a real job, finding scene cuts took 78 of the roughly 90 seconds spent choosing
+clips from a 3.4 h VOD.
+
+**Options.** Decode on the GPU; read only keyframes; split the video and decode the parts at once;
+stop using the signal.
+
+**Chose.** To stop using it. The scorer stays, with weight 0, and can be switched on in a config file.
+
+**Why.** A quick trial showed the first three do not solve it. At 480p, decoding on the GPU was
+slower than on the CPU. Keyframes come every 2 s here, and comparing only those reports about four
+times as many cuts, which is a different signal. Splitting gives identical output but gained little,
+because one ffmpeg already keeps the CPU busy. Removing the signal, on the other hand, cost nothing
+measurable: in EVAL.md, fusion without it is one good clip worse on one dev VOD and two better on
+each of the other two. That is within chance, so the claim is "not worse", not "better".
+
+**Tradeoff accepted.** Three dev VODs of three streamers. For a stream edited live with many cuts the
+signal could still help. A video with no sound and no chat can no longer be scored by default.

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from vodcut.config import ScoringConfig, load_scoring_config
+from vodcut.config import DEFAULT_WEIGHTS, ScoringConfig, load_scoring_config
 from vodcut.core import SignalSeries
 from vodcut.fusion.fuse import rank_windows
 from vodcut.fusion.nms import nms
@@ -83,7 +83,14 @@ def test_known_weight_names_pass() -> None:
 
 
 def test_scorers_are_dropped_when_their_input_does_not_exist() -> None:
-    names = [s.name for s in active_scorers(DEFAULT_SCORERS, CFG, available=frozenset({"scene", "chat"}))]
+    names = [
+        s.name
+        for s in active_scorers(
+            DEFAULT_SCORERS,
+            ScoringConfig(weights={**DEFAULT_WEIGHTS, "scene_change": 0.5}),
+            available=frozenset({"scene", "chat"}),
+        )
+    ]
     assert names == ["chat_rate", "keyword_burst", "scene_change"]  # no audio track
 
 

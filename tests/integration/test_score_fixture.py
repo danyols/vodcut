@@ -13,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from vodcut import cli
-from vodcut.config import ScoringConfig
+from vodcut.config import DEFAULT_WEIGHTS, ScoringConfig
 from vodcut.ingest import media
 from vodcut.ingest.chat import load_chat
 from vodcut.ingest.media import MediaError
@@ -117,7 +117,8 @@ def test_video_with_no_audio_track_is_scored_on_the_picture_alone(tmp_path: Path
     silent = _make(tmp_path, "silent.mp4", [*VIDEO_SOURCE, "-c:v", "libx264", "-preset", "veryfast"])
     info = media.probe(silent)
     assert (info.has_audio, info.has_video) == (False, True)
-    result = score_vod(silent, None, SHORT_CFG)
+    cfg = SHORT_CFG.model_copy(update={"weights": {**DEFAULT_WEIGHTS, "scene_change": 0.5}})
+    result = score_vod(silent, None, cfg)
     assert [s.name for s in result.signals] == ["scene_change"]
     assert "decode_audio" not in [t.name for t in result.timings]
 

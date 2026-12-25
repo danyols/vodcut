@@ -95,7 +95,7 @@ quiet one, or a 200-viewer chat and a 20k-viewer chat, sit at different levels.
 | `audio_rms` | RMS energy (dBFS) per 1 s of 16 kHz mono PCM, streamed from an ffmpeg pipe | Never loads the whole track into memory. |
 | `chat_rate` | Messages per second | Shifted earlier by `lag_s` (default 5 s, from the M2 sweep) because chat reacts late. **Student task.** |
 | `keyword_burst` | Messages matching a configurable emote/keyword lexicon, counted by unique chatter | Unique-chatter counting resists one user spamming. Same lag shift. |
-| `scene_change` | ffmpeg scene score on a 2 fps, downscaled decode; cuts per 10 s | Cheap because of the downscale; NVDEC optional. |
+| `scene_change` | ffmpeg scene score on a 2 fps, downscaled decode; cuts per 10 s | Off by default since M5: slowest signal, no measurable gain (DECISIONS.md D33). |
 
 The chat lag is a config value, not a constant: M2 sweeps it on the dev VODs and records the
 result in EVAL.md.

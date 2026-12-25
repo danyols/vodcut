@@ -5,10 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from vodcut.config import ScoringConfig
+from vodcut.config import DEFAULT_WEIGHTS, ScoringConfig
 from vodcut.ingest.chat import ChatMessage
 from vodcut.pipeline import active_scorers, clips_for_duration, fit_length, run_scorers
-from vodcut.scorers.base import VodContext
+from vodcut.scorers.base import Input, VodContext
 from vodcut.scorers.registry import DEFAULT_SCORERS
 from vodcut.scorers.scene_change import scene_change_series
 
@@ -93,7 +93,11 @@ def test_active_scorers_drops_zero_weight_signals() -> None:
 
 
 def test_active_scorers_drops_chat_signals_without_a_chat_log() -> None:
-    active = active_scorers(DEFAULT_SCORERS, CFG, available=frozenset({"audio", "scene"}))
+    active = active_scorers(
+        DEFAULT_SCORERS,
+        ScoringConfig(weights={**DEFAULT_WEIGHTS, "scene_change": 0.5}),
+        available=frozenset({"audio", "scene"}),
+    )
     assert [s.name for s in active] == ["audio_rms", "scene_change"]
 
 
@@ -107,3 +111,9 @@ def test_run_scorers_returns_aligned_series() -> None:
 def test_run_scorers_fails_loudly_if_an_input_was_not_loaded() -> None:
     with pytest.raises(ValueError, match="audio"):
         run_scorers(DEFAULT_SCORERS, context(audio=False))
+
+
+def test_by_default_the_picture_is_not_decoded_for_scoring() -> None:
+    everything: frozenset[Input] = frozenset({"audio", "chat", "scene"})
+    active = active_scorers(DEFAULT_SCORERS, ScoringConfig(), everything)
+    assert "scene" not in set().union(*(scorer.needs for scorer in active))
