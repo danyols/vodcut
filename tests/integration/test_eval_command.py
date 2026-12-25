@@ -39,7 +39,7 @@ def workdir(tmp_path: Path, fixture_video: Path, fixture_chat: Path, monkeypatch
 
 def snapshot(duration_s: int, hour: int = 1) -> None:
     now = datetime(2026, 11, 3, hour, tzinfo=UTC)
-    clips: list[dict[str, Any]] = [{"id": "a", "video_id": "111", "vod_offset": 17, "duration": 5.0}]
+    clips: list[dict[str, Any]] = [{"id": "a", "video_id": "111", "vod_offset": 22, "duration": 5.0}]
     write_snapshot(
         Snapshot(fetched_at=now, video=Video("111", "7", now, duration_s), clips=clips), Path("data/helix")
     )
@@ -60,7 +60,11 @@ def test_eval_records_the_run_and_appends_the_same_numbers_to_eval_md(workdir: P
     assert (vod["k"], fusion["method"], fusion["precision"], fusion["recall"]) == (1, "fusion", 1.0, 1.0)
     assert vod["eligible"] is False  # one clip: never quotable
     assert record["split"] == "dev"
-    assert record["inputs"][0]["signals_missing"] == []
+    entry = record["inputs"][0]
+    assert entry["signals_missing"] == []
+    assert entry["video_height"] > 0
+    assert len(entry["chat_sha256"]) == 12
+    assert vod["covered_frac"] == pytest.approx(5 / 30, abs=0.01)
     report = (workdir / "EVAL.md").read_text(encoding="utf-8")
     assert "| fusion | 1.00 | 1.00 | 1 |" in report
     assert "NOT ELIGIBLE" in report

@@ -32,8 +32,15 @@ def helix_clip(**overrides: object) -> dict[str, object]:
 
 def test_usable_clips_keeps_clips_of_the_target_vod_with_an_offset() -> None:
     clips, dropped = usable_clips([helix_clip()], video_id="111")
-    assert clips == [Clip("c1", 100.0, 30.0, 5)]
+    # vod_offset is where the clip ENDS, whatever the Twitch docs say (DECISIONS.md D20).
+    assert clips == [Clip("c1", 70.0, 30.0, 5)]
+    assert clips[0].end_s == 100.0
     assert dropped == {"other_video": 0, "no_video": 0, "no_offset": 0, "bad_duration": 0, "duplicate": 0}
+
+
+def test_a_clip_longer_than_its_offset_starts_at_zero() -> None:
+    clips, _ = usable_clips([helix_clip(vod_offset=12)], video_id="111")
+    assert (clips[0].start_s, clips[0].end_s) == (0.0, 12.0)
 
 
 def test_usable_clips_counts_every_reason_for_dropping() -> None:
@@ -45,10 +52,11 @@ def test_usable_clips_counts_every_reason_for_dropping() -> None:
         helix_clip(id="zero", duration=0),
         helix_clip(id="ok"),  # Helix pagination can repeat items
         helix_clip(id="negative", vod_offset=-3),
+        helix_clip(id="nothing", vod_offset=0),  # would end before it began
     ]
     clips, dropped = usable_clips(raw, video_id="111")
     assert [c.id for c in clips] == ["ok"]
-    assert dropped == {"other_video": 1, "no_video": 1, "no_offset": 2, "bad_duration": 1, "duplicate": 1}
+    assert dropped == {"other_video": 1, "no_video": 1, "no_offset": 3, "bad_duration": 1, "duplicate": 1}
 
 
 def test_merge_moments_merges_overlapping_clips_of_one_moment() -> None:

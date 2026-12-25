@@ -40,13 +40,14 @@ class MediaInfo:
     has_audio: bool
     has_video: bool
     start_s: float = 0.0  # timestamp of the first sample; not 0 in some Twitch downloads
+    height: int | None = None
 
 
 def duration_command(path: Path) -> list[str]:
     """Ask ffprobe for the duration and the type of each stream, as JSON."""
     return [
         "ffprobe", "-v", "error",
-        "-show_entries", "format=duration,start_time:stream=codec_type",
+        "-show_entries", "format=duration,start_time:stream=codec_type,height",
         "-of", "json", str(path),
     ]  # fmt: skip
 
@@ -70,11 +71,15 @@ def audio_command(path: Path, sample_rate: int) -> list[str]:
 
     16 kHz mono is plenty for loudness and is also what whisper wants. ``-vn`` skips
     video decoding entirely, which is most of the cost of reading a VOD.
+
+    ``aresample=async=1`` fills gaps in the timestamps with silence. Raw PCM carries no
+    timestamps, so without it a missing segment would move all later audio earlier.
     """
     return [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
         "-i", str(path),
-        "-vn", "-ac", "1", "-ar", str(sample_rate),
+        "-vn", "-af", "aresample=async=1:first_pts=0",
+        "-ac", "1", "-ar", str(sample_rate),
         "-f", "s16le", "-",
     ]  # fmt: skip
 
@@ -127,8 +132,13 @@ def parse_probe(ffprobe_json: str) -> MediaInfo:
         start = 0.0
     streams = data.get("streams") or []
     kinds = {stream.get("codec_type") for stream in streams if isinstance(stream, dict)}
+    heights = [stream["height"] for stream in streams if isinstance(stream, dict) and "height" in stream]
     return MediaInfo(
-        duration_s=duration, has_audio="audio" in kinds, has_video="video" in kinds, start_s=start
+        duration_s=duration,
+        has_audio="audio" in kinds,
+        has_video="video" in kinds,
+        start_s=start,
+        height=heights[0] if heights else None,
     )
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,9 +17,10 @@ from vodcut.eval.ground_truth import Clip, usable_clips
 from vodcut.eval.harness import VodEval, evaluate_vod
 from vodcut.eval.snapshot import latest_snapshot_path, load_snapshot
 from vodcut.eval.sweep import VodSweep, sweep_vod
+from vodcut.ingest import media
 from vodcut.ingest.chat import load_chat
 from vodcut.ingest.download import vod_paths
-from vodcut.pipeline import load_vod, score_vod
+from vodcut.pipeline import clips_for_duration, load_vod, score_vod
 
 # How far the file's length may be from Twitch's figure for the VOD. Covers rounding and a
 # trailing segment; anything larger means the two do not describe the same recording.
@@ -45,6 +46,9 @@ class InputRecord:
     video_id: str
     snapshot: str
     snapshot_sha256: str
+    video_height: int | None
+    video_bytes: int
+    chat_sha256: str | None
     signals_missing: list[str]  # weighted signals that could not run on this VOD
 
 
@@ -70,7 +74,7 @@ def prepare_vod(data_dir: Path, video_id: str, use_chat: bool) -> VodInputs:
         chat=paths.chat if use_chat else None,
         twitch_duration_s=float(snapshot.video.duration_s),
         snapshot_name=snapshot_path.name,
-        snapshot_sha256=hashlib.sha256(snapshot_path.read_bytes()).hexdigest()[:12],
+        snapshot_sha256=_sha256(snapshot_path),
         clips=clips,
         dropped=dropped,
     )
@@ -129,6 +133,33 @@ def sweep_inputs(
     return result, _input_record(inputs, cfg, {scorer.name for scorer in active})
 
 
+def check_request(video_id: str, duration_s: float, cfg: ScoringConfig) -> None:
+    """Refuse a k and clip length that the random baseline could not lay out."""
+    k = clips_for_duration(duration_s, cfg.clips_per_hour)
+    window_s = cfg.window_bins * cfg.hop_s
+    if k * window_s > duration_s:
+        raise ValueError(f"VOD {video_id}: {k} clips of {window_s:g}s do not fit in {duration_s:.0f}s")
+
+
+def check_heights(heights: Mapping[str, int | None]) -> None:
+    """Refuse VODs of different resolutions in one run: scene detection reads the picture."""
+    if len(set(heights.values())) > 1:
+        listed = ", ".join(f"{video_id}: {height}p" for video_id, height in heights.items())
+        raise ValueError(f"the videos have different resolutions ({listed}); download them all at one")
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
 def _input_record(inputs: VodInputs, cfg: ScoringConfig, ran: set[str]) -> InputRecord:
     missing = sorted(name for name, weight in cfg.weights.items() if weight > 0 and name not in ran)
-    return InputRecord(inputs.video_id, inputs.snapshot_name, inputs.snapshot_sha256, missing)
+    return InputRecord(
+        video_id=inputs.video_id,
+        snapshot=inputs.snapshot_name,
+        snapshot_sha256=inputs.snapshot_sha256,
+        video_height=media.probe(inputs.video).height,
+        video_bytes=inputs.video.stat().st_size,
+        chat_sha256=_sha256(inputs.chat) if inputs.chat is not None else None,
+        signals_missing=missing,
+    )

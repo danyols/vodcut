@@ -12,7 +12,7 @@ class Clip:
     """One viewer-created clip, positioned in the VOD."""
 
     id: str
-    start_s: float  # Helix `vod_offset`: where the clip starts in the VOD
+    start_s: float
     duration_s: float
     view_count: int = 0
 
@@ -49,6 +49,10 @@ def usable_clips(raw: Iterable[Mapping[str, Any]], video_id: str) -> tuple[list[
 
     Per the Helix docs, `video_id` is "" when the VOD is gone, and `vod_offset` is null
     when the VOD is unavailable or the offset has not been computed yet.
+
+    The docs also say `vod_offset` is where the clip starts. It is where the clip ENDS:
+    locating 20 real clips in their VODs by their audio put every end within 2 s of the
+    offset (DECISIONS.md D20).
     """
     dropped = {"other_video": 0, "no_video": 0, "no_offset": 0, "bad_duration": 0, "duplicate": 0}
     clips: list[Clip] = []
@@ -62,7 +66,7 @@ def usable_clips(raw: Iterable[Mapping[str, Any]], video_id: str) -> tuple[list[
             dropped["other_video"] += 1
             continue
         offset = _number(item.get("vod_offset"))
-        if offset is None or offset < 0:
+        if offset is None or offset <= 0:
             dropped["no_offset"] += 1
             continue
         duration = _number(item.get("duration"))
@@ -75,7 +79,8 @@ def usable_clips(raw: Iterable[Mapping[str, Any]], video_id: str) -> tuple[list[
             continue
         seen.add(clip_id)
         views = _number(item.get("view_count"))
-        clips.append(Clip(clip_id, offset, duration, int(views) if views is not None else 0))
+        start = max(0.0, offset - duration)
+        clips.append(Clip(clip_id, start, offset - start, int(views) if views is not None else 0))
     return clips, dropped
 
 

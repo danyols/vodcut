@@ -14,7 +14,8 @@ Nothing below the "Results" heading is typed by hand: it is generated from run r
 
 `eval` never contacts Twitch. It uses the newest snapshot of each VOD, and records that
 snapshot's name and hash with the results. Use the same `--max-height` for every VOD and every
-run being compared, because scene detection reads the picture.
+run being compared, because scene detection reads the picture. Mixed resolutions within a run
+are refused, and the height is recorded.
 
 ## The question
 
@@ -25,7 +26,9 @@ themselves thought were worth clipping?
 
 Viewer-created clips from the Twitch Helix API (`Get Clips`), filtered to the target VOD.
 
-- A clip is positioned by `vod_offset` (where it starts in the VOD, in seconds) and `duration`.
+- A clip covers `[vod_offset - duration, vod_offset)`. Twitch documents `vod_offset` as where the
+  clip starts, but it is where the clip ends: 20 of 20 clips located in their VODs by audio
+  ended within 2 s of it (DECISIONS.md D20).
 - Clips are dropped, and counted in every result, when they belong to another VOD, have an
   empty `video_id` (the VOD is gone), or have a null `vod_offset` (not computed yet).
 - Twitch has no "clips of this video" query. Clips are fetched by broadcaster in time slices
@@ -76,8 +79,9 @@ every VOD, "the best five moments of each hour", which is also how the tool woul
 Five an hour is about the density of viewer clips on an active stream and a realistic number
 of clips to review. It is a setting (`clips_per_hour`), and is recorded with every run.
 
-Because k is capped, recall is capped too: with 12 moments in an hour and k = 5, the best
-possible recall is 5/12. Compare recall against the random row, not against 1.0.
+Because k is capped, recall is capped too: with 100 moments and 17 clips, most moments cannot be
+found (one clip can match two neighbouring moments, so the ceiling is a little above 17/100).
+Compare recall against the random row, not against 1.0.
 
 ## Baselines, always shown together
 
@@ -90,6 +94,9 @@ Every results table has these rows, for the same VOD, k, and clip length:
 
 The random row is what gives the others meaning. On a VOD where viewers clipped a third of the
 runtime, random scores about 0.33 precision, and a method scoring 0.40 has found very little.
+On the busiest channels viewers clip about half of the stream. Each VOD's results therefore say
+how much of it the moments cover, and a precision is only ever compared with the random row of
+the same VOD.
 
 ## Tuning without fooling ourselves
 

@@ -27,7 +27,8 @@ from typing import Any
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"  # noqa: S105 (a URL, not a secret)
 API_URL = "https://api.twitch.tv/helix"
 PAGE_SIZE = 100  # the documented maximum for `first`
-RESULT_CAP = 1000  # "approximately 1,000" results per query, per the docs
+RESULT_CAP = 900  # the docs say "approximately 1,000" per query, so treat 900 as possibly cut short
+MAX_EMPTY_PAGES = 10  # an empty page may be followed by a full one, but not for ever
 MAX_RETRIES = 5
 MIN_SLICE = timedelta(minutes=1)  # the API truncates started_at/ended_at to the minute
 
@@ -243,9 +244,14 @@ class HelixClient:
             "first": PAGE_SIZE,
         }
         found: list[dict[str, Any]] = []
+        empty = 0
         while True:
             body = self._get("/clips", params)
-            found.extend(item for item in body.get("data") or [] if isinstance(item, dict))
+            page = [item for item in body.get("data") or [] if isinstance(item, dict)]
+            found.extend(page)
+            empty = 0 if page else empty + 1
+            if empty > MAX_EMPTY_PAGES:
+                raise HelixError(f"Twitch kept returning empty pages of clips from {_rfc3339(start)}")
             cursor = (body.get("pagination") or {}).get("cursor")
             if not cursor or len(found) >= result_cap:
                 return found

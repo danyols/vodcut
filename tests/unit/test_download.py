@@ -15,6 +15,7 @@ from vodcut.ingest.download import (
     download_video,
     parse_video_id,
     video_command,
+    vod_lock,
     vod_paths,
 )
 from vodcut.ingest.media import MediaError
@@ -65,6 +66,11 @@ def test_video_command_escapes_percent_signs_in_the_path() -> None:
     """yt-dlp's --output is a template: a bare % in a directory name would be expanded."""
     command = video_command("123", Path("100%/video.mp4"), max_height=None)
     assert "100%%" in command[command.index("--output") + 1]
+
+
+def test_a_missing_segment_fails_the_download() -> None:
+    """yt-dlp skips missing segments by default, which moves everything after the gap."""
+    assert "--abort-on-unavailable-fragments" in video_command("123", Path("v.mp4"), max_height=None)
 
 
 def test_chat_command_never_prompts() -> None:
@@ -142,3 +148,32 @@ def test_a_video_that_cannot_be_finished_is_not_accepted(tmp_path: Path) -> None
     with pytest.raises(MediaError):
         download_video("123", tmp_path / "video.mp4", run=FakeTool("junk"), finish=broken)
     assert not (tmp_path / "video.mp4").exists()
+
+
+def test_each_resolution_resumes_only_its_own_partial_file(tmp_path: Path) -> None:
+    names: list[str] = []
+
+    def interrupted(args: list[str]) -> int:
+        names.append(Path(args[args.index("--output") + 1]).name)
+        return 1
+
+    for height in (None, 480):
+        with pytest.raises(DownloadError):
+            download_video("123", tmp_path / "video.mp4", height, run=interrupted, finish=no_op)
+    assert len(set(names)) == 2
+
+
+def test_a_second_download_of_the_same_vod_is_refused(tmp_path: Path) -> None:
+    folder = tmp_path / "123"
+    with vod_lock(folder), pytest.raises(DownloadError, match="already"), vod_lock(folder):
+        pass
+    with vod_lock(folder):  # released again
+        pass
+
+
+def test_an_unavailable_data_folder_is_not_blamed_on_the_tool(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("not a folder")
+    with pytest.raises(OSError) as caught:  # noqa: PT011 (which OSError depends on the platform)
+        download_chat("123", blocker / "chat.json", run=FakeTool("{}"))
+    assert "TwitchDownloaderCLI" not in str(caught.value)

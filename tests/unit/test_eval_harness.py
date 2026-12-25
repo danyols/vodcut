@@ -222,3 +222,20 @@ def test_append_to_eval_md_without_markers_is_an_error(tmp_path: Path) -> None:
     path.write_text("# no markers\n", encoding="utf-8")
     with pytest.raises(ValueError, match="marker"):
         append_to_eval_md(path, "X")
+
+
+def test_random_windows_have_the_same_length_as_the_methods_clips() -> None:
+    """window_s is rounded to whole bins for the methods, so it must be for random too."""
+    cfg = CFG.model_copy(update={"window_s": 30.4})
+    result = evaluate_vod(
+        "111", [signal("audio_rms", SPIKES)], clips_at(SPIKES), float(HOUR), cfg, dropped={}
+    )
+    assert result.window_s == 30.0
+
+
+def test_report_says_how_much_of_the_vod_viewers_clipped() -> None:
+    result = evaluate_vod(
+        "111", [signal("audio_rms", SPIKES)], clips_at(SPIKES), float(HOUR), CFG, dropped={}
+    )
+    assert result.covered_frac == pytest.approx(6 * 36 / HOUR)  # 4 clips of 30 s, 2 s apart
+    assert result.longest_moment_s == 36.0

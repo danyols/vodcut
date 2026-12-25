@@ -44,6 +44,8 @@ class VodEval:
     window_s: float
     usable_clips: int
     moments: int
+    covered_frac: float  # share of the VOD inside any moment: what makes random score well
+    longest_moment_s: float
     dropped: dict[str, int]
     eligible: bool
     methods: list[MethodResult]
@@ -107,6 +109,7 @@ def evaluate_vod(
         raise ValueError(f"VOD {video_id} has no usable clips to evaluate against")
     moments = merge_moments(clips)
     k = clips_for_duration(duration_s, cfg.clips_per_hour)
+    window_s = cfg.window_bins * cfg.hop_s  # what fusion really emits, so random must too
 
     methods = evaluate_methods(signals, moments, k, duration_s, cfg)
 
@@ -114,11 +117,13 @@ def evaluate_vod(
         video_id=video_id,
         duration_s=duration_s,
         k=k,
-        window_s=cfg.window_s,
+        window_s=window_s,
         usable_clips=len(clips),
         moments=len(moments),
+        covered_frac=sum(moment.duration_s for moment in moments) / duration_s,
+        longest_moment_s=max(moment.duration_s for moment in moments),
         dropped=dict(dropped),
         eligible=len(clips) >= MIN_USABLE_CLIPS,
         methods=methods,
-        random=random_baseline(moments, duration_s, cfg.window_s, k, trials, seed, MIN_OVERLAP_FRAC),
+        random=random_baseline(moments, duration_s, window_s, k, trials, seed, MIN_OVERLAP_FRAC),
     )

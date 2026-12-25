@@ -82,6 +82,10 @@ def sweep_vod(
         eligible=len(clips) >= MIN_USABLE_CLIPS,
         rows=rows,
         random=random_baseline(
-            moments, ctx.duration_s, ctx.cfg.window_s, k, min_overlap_frac=MIN_OVERLAP_FRAC
+            moments,
+            ctx.duration_s,
+            ctx.cfg.window_bins * ctx.cfg.hop_s,
+            k,
+            min_overlap_frac=MIN_OVERLAP_FRAC,
         ),
     )

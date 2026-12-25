@@ -6,7 +6,7 @@ Status: **approved 2026-11-16**. Working through milestones in order.
 |---|---|---|
 | M0 | `doctor`, repo scaffold, test setup | **done** 2026-11-16 (reviewed; ffmpeg + NVENC checks still to be confirmed on this machine once ffmpeg is installed) |
 | M1 | Offline scoring on local file + chat JSON | **done** 2026-11-16 (reviewed, findings fixed) |
-| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client, harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (run by Dan against the real API 2026-12-24), `vodcut eval` (on the fixture). `vodcut sweep-lag` (on the fixture). Still to do: run the eval and the sweep on the dev VODs, subagent review. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
+| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client, harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (run by Dan against the real API 2026-12-24), `vodcut eval` (on the fixture). `vodcut sweep-lag` (on the fixture). Still to do: run the eval and the sweep on the dev VODs. Reviewed by two subagents 2026-12-24, findings fixed. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
 | M3 | Render: NVENC, captions, 9:16 | not started |
 | M4 | Job queue + API | not started |
 | M5 | Benchmarks | not started |
@@ -33,7 +33,8 @@ support Windows (see 3.5).
 Get Clips (`GET /helix/clips`), app access token is sufficient:
 
 - `video_id`: empty string if the VOD is not available.
-- `vod_offset`: integer seconds to where the clip **starts** in the VOD; `null` if the VOD is
+- `vod_offset`: documented as integer seconds to where the clip **starts** in the VOD (**wrong: it is
+  where the clip ends**, measured 2026-12-24, DECISIONS.md D20); `null` if the VOD is
   unavailable or the offset has not been set yet (set some minutes after clip creation).
 - `duration`: float seconds, 0.1 precision.
 - Query by `broadcaster_id` with `started_at` / `ended_at` (RFC3339, truncated to the minute).
@@ -279,3 +280,6 @@ Work that does not depend on these continues while they are pending.
   `vodcut download` fixes such files (DECISIONS.md D18); files from elsewhere are not checked.
 - Every eval run decodes each VOD again. A cache was considered and not built: 480p VODs
   decode fast enough that a run over the dev VODs takes minutes.
+- `timing.stage` log lines are emitted but the CLI does not configure logging, so they are not
+  shown. To be decided with the job system (M4).
+- If yt-dlp is interrupted during its final container fix-up, a re-run skips that step.

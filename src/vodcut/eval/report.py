@@ -37,8 +37,9 @@ def git_state(repo: Path) -> tuple[str, bool]:
     """(short commit hash, whether there are uncommitted changes). ("unknown", True) off git.
 
     EVAL.md is ignored: every run appends to it, so counting it would mark each run after
-    the first as dirty although the code is exactly the commit. ``:(top)`` makes the check
-    cover the whole repository even when ``repo`` is a directory inside it.
+    the first as dirty although the code is exactly the commit. Untracked files count only
+    under src/: code the commit lacks. ``:(top)`` makes the checks cover the whole
+    repository even when ``repo`` is a directory inside it.
     """
 
     def git(*args: str) -> str:
@@ -50,7 +51,8 @@ def git_state(repo: Path) -> tuple[str, bool]:
         changes = git(
             "status", "--porcelain", "--untracked-files=no", "--", ":(top)", ":(top,exclude)EVAL.md"
         )
-        return git("rev-parse", "--short", "HEAD"), bool(changes)
+        new_code = git("ls-files", "--others", "--exclude-standard", "--", ":(top)src")
+        return git("rev-parse", "--short", "HEAD"), bool(changes or new_code)
     except (OSError, subprocess.CalledProcessError):
         return "unknown", True
 
@@ -97,7 +99,8 @@ def write_run(record: dict[str, Any], directory: Path, kind: str = "eval") -> Pa
     directory.mkdir(parents=True, exist_ok=True)
     stamp = str(record["timestamp"]).replace(":", "").replace("-", "")
     path = directory / f"{kind}-{stamp}-{record['git_sha']}.json"
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
+    with path.open("x", encoding="utf-8", newline="\n") as handle:  # "x": never overwrite a run
+        handle.write(json.dumps(record, indent=2) + "\n")
     return path
 
 
@@ -111,7 +114,7 @@ def _render_provenance(record: dict[str, Any]) -> list[str]:
     for entry in record["inputs"]:
         line = (
             f"- VOD {entry['video_id']}: ground truth `{entry['snapshot']}` "
-            f"(sha256 `{entry['snapshot_sha256']}`)"
+            f"(sha256 `{entry['snapshot_sha256']}`), {entry['video_height']}p video"
         )
         if entry["signals_missing"]:
             line += f"; signals that could not run: {', '.join(entry['signals_missing'])}"
@@ -136,7 +139,9 @@ def render_run(record: dict[str, Any]) -> str:
             "",
             f"**VOD {vod['video_id']}**: {vod['duration_s'] / 3600:.2f} h, "
             f"{vod['usable_clips']} usable clips in {vod['moments']} moments, "
-            f"k = {vod['k']}, {vod['window_s']:g} s windows." + (f" Dropped: {dropped}." if dropped else ""),
+            f"k = {vod['k']}, {vod['window_s']:g} s windows. Moments cover {vod['covered_frac']:.0%} of the "
+            f"VOD; the longest is {vod['longest_moment_s']:.0f} s."
+            + (f" Dropped: {dropped}." if dropped else ""),
         ]
         if not vod["eligible"]:
             lines.append(
@@ -202,8 +207,9 @@ def check_eval_md(path: Path) -> str:
     if not path.is_file():
         raise ValueError(f"{path} not found; run from the repository root or pass --eval-md")
     text = path.read_text(encoding="utf-8")
-    if BEGIN_MARKER not in text or END_MARKER not in text:
-        raise ValueError(f"{path} is missing the generated-results marker comments")
+    begin, end = text.find(BEGIN_MARKER), text.find(END_MARKER)
+    if begin < 0 or end < begin:
+        raise ValueError(f"{path} is missing the generated-results marker comments, or they are reversed")
     return text
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
@@ -30,6 +31,8 @@ from vodcut.eval.report import (
 from vodcut.eval.run import (
     VodInputs,
     check_duration,
+    check_heights,
+    check_request,
     check_split,
     evaluate_inputs,
     prepare_vod,
@@ -44,6 +47,7 @@ from vodcut.ingest.download import (
     download_chat,
     download_video,
     parse_video_id,
+    vod_lock,
     vod_paths,
 )
 from vodcut.ingest.media import MediaError
@@ -62,6 +66,9 @@ def main() -> None:
     # Load .env from the working directory (or a parent) before any subcommand reads its
     # options. Real environment variables win over the file.
     load_dotenv(find_dotenv(usecwd=True))
+    # Redirected output uses a legacy code page on Windows, which cannot encode every label.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
 
 
 @app.command()
@@ -148,16 +155,17 @@ def download_command(
     try:
         video_id = parse_video_id(vod)
         paths = vod_paths(data_dir, video_id)
-        # Chat first: it is small, and a missing tool shows up before a multi-GB download.
-        if chat:
-            with stage("download_chat", sink=timings):
-                fresh = download_chat(video_id, paths.chat)
+        with vod_lock(paths.video.parent):
+            # Chat first: it is small, and a missing tool shows up before a multi-GB download.
+            if chat:
+                with stage("download_chat", sink=timings):
+                    fresh = download_chat(video_id, paths.chat)
+                if not fresh:
+                    typer.echo(f"already downloaded: {paths.chat}", err=True)
+            with stage("download_video", sink=timings):
+                fresh = download_video(video_id, paths.video, max_height)
             if not fresh:
-                typer.echo(f"already downloaded: {paths.chat}", err=True)
-        with stage("download_video", sink=timings):
-            fresh = download_video(video_id, paths.video, max_height)
-        if not fresh:
-            typer.echo(f"already downloaded: {paths.video} (delete it to change resolution)", err=True)
+                typer.echo(f"already downloaded: {paths.video} (delete it to change resolution)", err=True)
     except (DownloadError, MediaError, ValueError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -242,8 +250,13 @@ def _prepare_eval(
     check_eval_md(eval_md)
     check_split(data_dir / "eval", video_ids, split.value)
     prepared = [prepare_vod(data_dir, video_id, use_chat) for video_id in video_ids]
+    heights: dict[str, int | None] = {}
     for inputs in prepared:
-        check_duration(inputs.video_id, media.probe_duration(inputs.video), inputs.twitch_duration_s)
+        info = media.probe(inputs.video)
+        check_duration(inputs.video_id, info.duration_s, inputs.twitch_duration_s)
+        check_request(inputs.video_id, info.duration_s, cfg)
+        heights[inputs.video_id] = info.height
+    check_heights(heights)
     return prepared
 
 

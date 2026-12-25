@@ -290,6 +290,30 @@ def test_clips_repeated_across_pages_are_returned_once() -> None:
     assert sorted(c["id"] for c in clips) == ["clip0", "clip1", "clip2"]
 
 
+def test_pages_that_never_end_are_an_error_not_a_hang() -> None:
+    fake = FakeTwitch()
+
+    def endless(method: str, url: str, params: dict[str, Any], headers: dict[str, str]) -> Response:
+        if url.endswith("/clips"):
+            fake.calls.append((method, url, params))
+            assert len(fake.calls) < 100, "still paging"
+            return Response(200, {"data": [], "pagination": {"cursor": f"c{len(fake.calls)}"}}, {})
+        return fake.transport(method, url, params, headers)
+
+    helix = HelixClient("id", "secret", transport=endless, clock=fake.clock, sleep=fake.sleep)
+    with pytest.raises(HelixError, match="empty pages"):
+        helix.get_clips("777", T0, T0 + timedelta(hours=1))
+
+
+def test_a_slice_just_under_the_documented_cap_is_still_split() -> None:
+    """The docs say "approximately" 1,000, so a query that stops at 980 may be cut short."""
+    fake = FakeTwitch()
+    fake.page_cap = 980
+    fake.add_clips(750, created=T0 + timedelta(hours=2))
+    fake.add_clips(750, created=T0 + timedelta(hours=20))
+    assert len(client(fake).get_clips("777", T0, T0 + timedelta(days=1))) == 1500
+
+
 def test_an_unsplittable_full_slice_is_reported_not_silently_truncated() -> None:
     fake = FakeTwitch()
     fake.page_cap = 50

@@ -423,3 +423,44 @@ asked for with `--no-chat`, and `--split` has no default.
 and quoted, so a wrong one costs more than a refused one.
 
 **Tradeoff accepted.** One bad VOD blocks the whole run until it is fixed or left out.
+
+---
+
+## D20. A clip ends at `vod_offset`, although Twitch documents it as the start
+
+**Problem.** Found in the M2 review, before any result was recorded. Many clips had been created
+before the moment they were supposed to start. Reading `vod_offset` as documented puts the
+ground truth one clip length (often 30 to 60 s) too late, which makes every metric wrong and
+would have pushed the chat-lag sweep towards a false answer.
+
+**Options.**
+1. Trust the documentation.
+2. Infer the meaning from clip creation times.
+3. Measure it: download clips and find their audio in the VOD by cross-correlation.
+
+**Chose.** Option 3. For 20 clips from two channels, 5 to 60 s long, the clip's audio ended
+between 0 and 1.8 s after `vod_offset` every time. So a clip covers
+`[vod_offset - duration, vod_offset)`, clamped at 0.
+
+**Why.** The timing evidence was strong but indirect, and did not settle short, trimmed clips.
+The audio match does, and it also confirms that the downloaded video and Twitch's offsets share
+the same zero.
+
+**Tradeoff accepted.** We rely on undocumented behaviour that Twitch could change. Snapshots keep
+the raw fields, so ground truth can be rebuilt without fetching anything again.
+
+---
+
+## D21. A download with a missing piece fails; a gap in the audio becomes silence
+
+**Problem.** Found in the M2 review. yt-dlp leaves out a segment it cannot fetch and still
+reports success. Raw PCM has no timestamps, so after a gap all later audio moved earlier while
+the video stayed put.
+
+**Chose.** Abort on a missing segment, and fill timestamp gaps with silence when decoding. Each
+VOD folder is locked during a download, because two at once can produce an overlong file.
+
+**Why.** Each of these gave a plausible file and a wrong signal, with no error.
+
+**Tradeoff accepted.** A VOD with a segment that is permanently gone cannot be downloaded with
+`vodcut download`.

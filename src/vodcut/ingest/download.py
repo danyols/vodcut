@@ -15,7 +15,8 @@ import logging
 import re
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,6 +74,7 @@ def video_command(video_id: str, output: Path, max_height: int | None) -> list[s
     return [
         sys.executable, "-m", "yt_dlp",
         "--ignore-config", "--no-playlist",
+        "--abort-on-unavailable-fragments",  # the default leaves the segment out and says nothing
         "--concurrent-fragments", str(CONCURRENT_FRAGMENTS),
         "--format", quality,
         "--output", str(output).replace("%", "%%"),  # --output is a template
@@ -90,6 +92,37 @@ def chat_command(video_id: str, output: Path) -> list[str]:
     ]  # fmt: skip
 
 
+# --- one download at a time -------------------------------------------------------------
+
+
+def _lock_file(descriptor: int) -> None:
+    """Take an exclusive lock or raise OSError. The OS drops it if the process dies."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@contextmanager
+def vod_lock(folder: Path) -> Iterator[None]:
+    """Hold a VOD's folder for one download.
+
+    Two yt-dlp processes writing the same partial file can finish "successfully" with a
+    file that is too long, so the second one is refused.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / ".lock").open("w") as handle:
+        try:
+            _lock_file(handle.fileno())
+        except OSError as exc:
+            raise DownloadError(f"another download is already using {folder}") from exc
+        yield  # closing the file releases the lock
+
+
 # --- runners --------------------------------------------------------------------------
 
 
@@ -100,7 +133,6 @@ def run_visible(args: list[str]) -> int:
 
 
 def _fetch(tool: str, args: list[str], partial: Path, run: Runner) -> None:
-    partial.parent.mkdir(parents=True, exist_ok=True)
     code = run(args)
     if code != 0:
         raise DownloadError(f"{tool} failed with exit code {code}; its own message is above")
@@ -132,7 +164,9 @@ def download_video(
     """Download the VOD to ``target``. Returns False if it was already there."""
     if target.exists():
         return False
-    partial = target.with_name(f"{target.stem}.partial{target.suffix}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # The resolution is in the name so that a resumed download never mixes two of them.
+    partial = target.with_name(f"{target.stem}.{max_height or 'best'}.partial{target.suffix}")
     _fetch("yt-dlp", video_command(video_id, partial, max_height), partial, run)
     finish(partial)
     partial.replace(target)
@@ -143,6 +177,7 @@ def download_chat(video_id: str, target: Path, run: Runner = run_visible) -> boo
     """Download the chat replay to ``target``. Returns False if it was already there."""
     if target.exists():
         return False
+    target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(f"{target.stem}.partial{target.suffix}")
     try:
         _fetch("TwitchDownloaderCLI", chat_command(video_id, partial), partial, run)

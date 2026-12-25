@@ -20,8 +20,9 @@ from vodcut.eval.report import (
     git_state,
     render_run,
     run_record,
+    write_run,
 )
-from vodcut.eval.run import InputRecord, check_duration, prepare_vod
+from vodcut.eval.run import InputRecord, check_duration, check_heights, check_request, prepare_vod
 from vodcut.eval.snapshot import Snapshot, write_snapshot
 
 NOW = datetime(2026, 11, 3, tzinfo=UTC)
@@ -80,7 +81,7 @@ def test_a_file_that_is_not_the_whole_vod_is_refused() -> None:
 
 
 def test_record_and_report_carry_split_snapshot_and_missing_signals() -> None:
-    entry = InputRecord("111", "20261103T000000Z.json", "abcdef123456", ["chat_rate"])
+    entry = InputRecord("111", "20261103T000000Z.json", "abcdef123456", 480, 10, None, ["chat_rate"])
     record = run_record([], ScoringConfig(), "abc", False, "t", "x", split="test", inputs=[entry])
     assert record["split"] == "test"
     assert record["inputs"][0]["snapshot"] == "20261103T000000Z.json"
@@ -103,9 +104,10 @@ def test_eval_md_is_checked_without_changing_it(tmp_path: Path) -> None:
     path = tmp_path / "EVAL.md"
     with pytest.raises(ValueError, match=r"EVAL\.md"):
         check_eval_md(path)
-    path.write_text("no markers", encoding="utf-8")
-    with pytest.raises(ValueError, match="marker"):
-        check_eval_md(path)
+    for text in ("no markers", f"{END_MARKER}\n{BEGIN_MARKER}"):
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="marker"):
+            check_eval_md(path)
 
 
 def test_appending_results_does_not_make_the_next_run_look_dirty(tmp_path: Path) -> None:
@@ -122,5 +124,29 @@ def test_appending_results_does_not_make_the_next_run_look_dirty(tmp_path: Path)
     git("commit", "-m", "x")
     (tmp_path / "EVAL.md").write_text("2", encoding="utf-8")
     assert git_state(package)[1] is False
+    (tmp_path / "notes.txt").write_text("untracked, but not code", encoding="utf-8")
+    assert git_state(package)[1] is False
+    (package / "new.py").write_text("1", encoding="utf-8")  # imported but not in the commit
+    assert git_state(package)[1] is True
+    (package / "new.py").unlink()
     (tmp_path / "pyproject.toml").write_text("2", encoding="utf-8")  # outside cwd, still counts
     assert git_state(package)[1] is True
+
+
+def test_a_run_record_is_never_overwritten(tmp_path: Path) -> None:
+    record = run_record([], ScoringConfig(), "abc", False, "2026-01-01T00:00:00Z", "x")
+    write_run(record, tmp_path)
+    with pytest.raises(FileExistsError):
+        write_run(record, tmp_path)
+
+
+def test_check_request_refuses_what_would_fail_after_decoding() -> None:
+    check_request("111", 3600.0, ScoringConfig())
+    with pytest.raises(ValueError, match="do not fit"):
+        check_request("111", 3600.0, ScoringConfig(clips_per_hour=121))
+
+
+def test_mixed_resolutions_are_refused() -> None:
+    check_heights({"111": 480, "222": 480})
+    with pytest.raises(ValueError, match="720"):
+        check_heights({"111": 480, "222": 720})
