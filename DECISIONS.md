@@ -213,8 +213,8 @@ spike at time t is evidence about roughly t minus some lag.
 2. Shift chat-derived series earlier by a fixed lag.
 3. Estimate the lag per VOD by cross-correlating chat with audio.
 
-**Chose.** Option 2 (`shift_earlier`, `chat_lag_s`, default 25 s), with the value to be swept
-on the dev VODs in M2 and the result recorded in EVAL.md.
+**Chose.** Option 2 (`shift_earlier`, `chat_lag_s`). The first default, 25 s, was a guess. The M2
+sweep on the dev VODs replaced it with 5 s; see D27 and EVAL.md.
 
 **Why.** Chat timestamps in the replay are already VOD-relative, so there is no clock to sync,
 only the reaction delay. A single shift is easy to reason about and to evaluate. Option 3 is
@@ -563,3 +563,23 @@ noisy clip that the small one caught.
 
 **Tradeoff accepted.** This was judged by eye on three clips, not measured. The list also changed
 other words, not always for the better. A real comparison needs hand-written transcripts.
+
+---
+
+## D27. Chat lag: 5 s, the middle of a plateau
+
+**Problem.** The 25 s default was a guess made before there was any data (D10).
+
+**Options.** The single best lag in the sweep; a value inside the range where results are stable; a
+lag per VOD.
+
+**Chose.** 5 s for every VOD.
+
+**Why.** In the sweep in EVAL.md, all three chat-dependent methods hold up from 0 to about 15 s and
+get worse from 20 to 25 s on, most of all on the VOD with few viewer clips. Within the plateau the
+differences are one or two clips, which is noise, so picking the top number would be fitting to it.
+5 s sits well inside the plateau, and also fits what the review saw in one clear moment: chat
+reacting to a basket within about 5 s.
+
+**Tradeoff accepted.** Three dev VODs is a small sample, and the sweep ran with the temporary
+chat-rate scorer and NMS. Repeat it when those are replaced. 0 s would have scored about the same.

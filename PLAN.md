@@ -6,7 +6,7 @@ Status: **approved 2026-11-16**. Working through milestones in order.
 |---|---|---|
 | M0 | `doctor`, repo scaffold, test setup | **done** 2026-11-16 (reviewed; ffmpeg + NVENC checks still to be confirmed on this machine once ffmpeg is installed) |
 | M1 | Offline scoring on local file + chat JSON | **done** 2026-11-16 (reviewed, findings fixed) |
-| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client, harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (run by Dan against the real API 2026-12-24), `vodcut eval` (on the fixture). `vodcut sweep-lag` (on the fixture). Still to do: run the eval and the sweep on the dev VODs. Reviewed by two subagents 2026-12-24, findings fixed. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
+| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client, harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (run by Dan against the real API 2026-12-24), `vodcut eval` (on the fixture). `vodcut sweep-lag`. First eval and the lag sweep recorded on the dev VODs; chat lag set to 5 s. Still to do: the held-out test VODs, once the settings are final and the student tasks are in. Reviewed by two subagents 2026-12-24, findings fixed. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
 | M3 | Render: NVENC, captions, 9:16 | **done** 2026-12-24. Tested: both layouts, captions, ASR with CPU fallback, encoder choice, `vodcut render` (with `--hq` for full-quality picture), `vodcut frame`. Real 20 s clip rendered with NVENC and GPU ASR 2026-12-24; Dan confirmed the captions are in step. Reviewed by a subagent, findings fixed. |
 | M4 | Job queue + API | not started |
 | M5 | Benchmarks | not started |
@@ -93,7 +93,7 @@ quiet one, or a 200-viewer chat and a 20k-viewer chat, sit at different levels.
 | Scorer | Raw measurement | Notes |
 |---|---|---|
 | `audio_rms` | RMS energy (dBFS) per 1 s of 16 kHz mono PCM, streamed from an ffmpeg pipe | Never loads the whole track into memory. |
-| `chat_rate` | Messages per second | Shifted earlier by `lag_s` (default 25 s) because chat reacts late. **Student task.** |
+| `chat_rate` | Messages per second | Shifted earlier by `lag_s` (default 5 s, from the M2 sweep) because chat reacts late. **Student task.** |
 | `keyword_burst` | Messages matching a configurable emote/keyword lexicon, counted by unique chatter | Unique-chatter counting resists one user spamming. Same lag shift. |
 | `scene_change` | ffmpeg scene score on a 2 fps, downscaled decode; cuts per 10 s | Cheap because of the downscale; NVDEC optional. |
 

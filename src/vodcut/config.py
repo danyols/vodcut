@@ -35,7 +35,7 @@ class ScoringConfig(BaseModel):
     )
     z_max: float = Field(8.0, gt=0, description="Per-signal z-scores are clipped to [0, z_max] in fusion.")
     chat_lag_s: float = Field(
-        25.0, ge=0, description="Chat reacts late; chat signals are shifted this much earlier."
+        5.0, ge=0, description="Chat reacts late; chat signals are shifted this much earlier."
     )
     window_s: float = Field(30.0, gt=0, description="Length of every candidate clip.")
     peak_position: float = Field(
