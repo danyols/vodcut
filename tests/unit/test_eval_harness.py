@@ -85,11 +85,7 @@ def test_a_signal_that_points_nowhere_useful_scores_zero() -> None:
 
 
 def test_a_method_returning_fewer_than_k_clips_is_reported_not_hidden() -> None:
-    """Two chat spikes give two clips for k = 5.
-
-    With the temporary precision_at_k the precision is withheld and the row says why.
-    With the real one it is 2/5. Either way the row shows 2 predictions.
-    """
+    """Two chat spikes give two clips for k = 5: the three missing ones count as wrong."""
     result = evaluate_vod(
         "111",
         [signal("audio_rms", SPIKES), signal("chat_rate", SPIKES[:2])],
@@ -101,10 +97,7 @@ def test_a_method_returning_fewer_than_k_clips_is_reported_not_hidden() -> None:
     chat = next(m for m in result.methods if m.method == "chat_rate only")
     assert chat.predictions == 2
     assert chat.recall == pytest.approx(2 / 6)
-    if chat.precision is None:
-        assert "fewer than k" in chat.note
-    else:
-        assert chat.precision == pytest.approx(2 / 5)
+    assert chat.precision == pytest.approx(2 / 5)
 
 
 def test_random_baseline_is_far_below_a_working_method() -> None:
@@ -151,7 +144,7 @@ def test_eval_always_uses_the_configured_weights_for_fusion() -> None:
 def test_temporary_components_are_detected() -> None:
     """While Dan's tasks are stand-ins, every result must say so."""
     found = temporary_components()
-    assert set(found) <= {"chat_rate scorer", "nms", "precision_at_k"}
+    assert set(found) <= {"chat_rate scorer", "nms"}
 
 
 def test_config_hash_is_stable_and_sensitive() -> None:

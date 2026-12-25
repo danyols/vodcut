@@ -201,7 +201,7 @@ EVAL.md tables are generated from those files, never typed.
 | Task | Temporary implementation | What the real one must do |
 |---|---|---|
 | `scorers/chat_rate.py` | z-score against the whole-VOD mean | Rolling robust baseline, lag shift, edge handling |
-| `eval/metrics.py: precision_at_k` | Correct when at least k predictions exist; refuses (raises) otherwise, so it can never report a wrong number | Fewer than k predictions (still divide by k), no predictions, k <= 0 |
+| `eval/metrics.py: precision_at_k` | none: **done** 2026-12-24, by Claude at Dan's request | Fewer than k predictions (still divide by k), no predictions, k <= 0 |
 | `fusion/nms.py` | Minimum-gap filter | Greedy NMS on temporal IoU |
 
 Each has a spec test file marked `xfail(strict=True)` with a TODO describing the task. Strict

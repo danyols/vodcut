@@ -86,10 +86,6 @@ def write_run(record: dict[str, Any], directory: Path) -> Path:
     return path
 
 
-def _fmt(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:.2f}"
-
-
 def render_run(record: dict[str, Any]) -> str:
     """Markdown for one run: provenance, then one table per VOD."""
     sha = record["git_sha"] + (" + uncommitted changes" if record["git_dirty"] else "")
@@ -130,8 +126,8 @@ def render_run(record: dict[str, Any]) -> str:
         lines += ["", "| Method | precision@k | recall | clips returned | note |", "|---|---|---|---|---|"]
         for method in vod["methods"]:
             lines.append(
-                f"| {method['method']} | {_fmt(method['precision'])} | {_fmt(method['recall'])} "
-                f"| {method['predictions']} | {method['note']} |"
+                f"| {method['method']} | {method['precision']:.2f} | {method['recall']:.2f} "
+                f"| {method['predictions']} | |"
             )
         rnd = vod["random"]
         lines.append(

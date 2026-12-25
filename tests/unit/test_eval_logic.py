@@ -127,7 +127,7 @@ def test_match_predictions_with_nothing() -> None:
     assert match_predictions([Window(0, 30, 1.0)], [], 0.5).hits == [False]
 
 
-# --- metrics (behaviour the temporary precision_at_k already satisfies) -----------------
+# --- metrics (more precision_at_k cases: tests/student/test_precision_at_k_spec.py) -----
 
 
 def test_precision_at_k_ordinary_case() -> None:

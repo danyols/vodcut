@@ -32,9 +32,8 @@ MIN_OVERLAP_FRAC = 0.5
 class MethodResult:
     method: str
     predictions: int  # how many clips the method returned (at most k)
-    precision: float | None  # None when it could not be computed; `note` says why
+    precision: float
     recall: float
-    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -60,7 +59,6 @@ def temporary_components() -> list[str]:
     flags = {
         "chat_rate scorer": getattr(chat_rate, "TEMPORARY", False),
         "nms": getattr(nms_module, "TEMPORARY", False),
-        "precision_at_k": getattr(metrics, "TEMPORARY", False),
     }
     return [name for name, temporary in flags.items() if temporary]
 
@@ -69,16 +67,12 @@ def _score_method(
     name: str, predictions: Sequence[Window], moments: Sequence[Moment], k: int
 ) -> MethodResult:
     result = match_predictions(predictions, moments, MIN_OVERLAP_FRAC)
-    found = metrics.recall(len(result.moments_hit), len(moments))
-    try:
-        precision: float | None = metrics.precision_at_k(result.hits, k)
-        note = ""
-    except ValueError:
-        # Only the temporary precision_at_k raises here. Withholding the number is right:
-        # a guess at it would be a result nobody measured.
-        precision = None
-        note = f"fewer than k predictions ({len(predictions)} of {k}); precision withheld"
-    return MethodResult(name, len(predictions), precision, found, note)
+    return MethodResult(
+        method=name,
+        predictions=len(predictions),
+        precision=metrics.precision_at_k(result.hits, k),
+        recall=metrics.recall(len(result.moments_hit), len(moments)),
+    )
 
 
 def evaluate_vod(
