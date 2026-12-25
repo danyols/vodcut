@@ -705,3 +705,23 @@ each of the other two. That is within chance, so the claim is "not worse", not "
 
 **Tradeoff accepted.** Three dev VODs of three streamers. For a stream edited live with many cuts the
 signal could still help. A video with no sound and no chat can no longer be scored by default.
+
+---
+
+## D34. A simple mode for one person: a page and one thread, no Redis
+
+**Problem.** Using the job system meant Docker, Redis and three terminals. That is a lot for one
+person making clips on one PC.
+
+**Options.** Keep only the full system; run it against an in-memory stand-in for Redis; a small
+separate job list for a single process.
+
+**Chose.** The last: `vodcut app`. The web API and the work itself (`Stages`) are shared. Only the
+part that hands out jobs differs.
+
+**Why.** The Redis queue solves problems that appear with several processes: who owns a job, and what
+if they die. With one process there is one owner, and saving each job as a file is enough to go on
+after a restart. The stages were already safe to repeat, so resuming came for free.
+
+**Tradeoff accepted.** Two ways to run jobs to keep working. One job at a time, and a failed job waits
+for a click on "Try again" instead of being retried by itself.

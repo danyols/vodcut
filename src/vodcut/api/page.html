@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vodcut</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg: light-dark(#f5f6f4, #141714); --panel: light-dark(#ffffff, #1d211d); --ink: light-dark(#1b201b, #e8ece6);
+    --soft: light-dark(#5c665c, #9ba69a); --line: light-dark(#d9ded6, #313831); --accent: light-dark(#1d6b45, #6fce9b);
+    --on-accent: light-dark(#ffffff, #0d1f15); --bad: light-dark(#a3301f, #ff9c8a); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 20px; }
+  h2 { font-size: 18px; margin: 40px 0 12px; }
+  form, .job { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+  label { display: block; font-weight: 600; }
+  .hint { color: var(--soft); font-size: 14px; }
+  input[type=text], input[type=number] { width: 100%; margin-top: 4px; padding: 10px 12px; font: inherit; color: inherit;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  .row { display: grid; grid-template-columns: 140px 1fr; gap: 16px; margin-top: 16px; }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 16px 0; }
+  .checks label { font-weight: 400; }
+  button, .button { display: inline-block; font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--line); background: none; color: inherit; text-decoration: none; }
+  button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); padding: 10px 20px; }
+  button:disabled { opacity: .6; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .job { margin-bottom: 16px; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
+  .title { font-weight: 600; }
+  .bad { color: var(--bad); overflow-wrap: anywhere; }
+  .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 16px; margin-top: 16px; }
+  video { width: 100%; aspect-ratio: 9/16; background: #000; border-radius: 6px; display: block; }
+  .clip p { margin: 6px 0 8px; font-size: 14px; }
+  @media (max-width: 520px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>vodcut</h1>
+  <form id="form">
+    <label>Twitch VOD link
+      <input type="text" id="vod" required placeholder="https://www.twitch.tv/videos/..." autocomplete="off">
+    </label>
+    <div class="row">
+      <label>Clips <input type="number" id="count" min="1" max="100" value="5" required></label>
+      <label>Names to spell right <span class="hint">(optional, with commas)</span>
+        <input type="text" id="names" maxlength="500" placeholder="Lacy, Marlon" autocomplete="off"></label>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="hq" checked> Best picture quality</label>
+      <label><input type="checkbox" id="captions" checked> Captions</label>
+    </div>
+    <button class="main" id="go">Make clips</button>
+    <p id="problem" class="bad" role="alert" hidden></p>
+  </form>
+  <h2>Your clips</h2>
+  <p id="empty" class="hint">Nothing yet. A new VOD is several GB, so the first step can take a while.</p>
+  <div id="jobs" aria-live="polite"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const shown = new Map();  // job id -> what is on the page, so a playing video is not redrawn
+
+function make(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+function clock(seconds) {
+  const s = Math.floor(seconds), two = n => String(n).padStart(2, "0");
+  return `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+}
+function problem(text) { $("problem").textContent = text; $("problem").hidden = !text; }
+
+async function send(path, body) {
+  const reply = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  if (reply.ok) return;
+  const { detail } = await reply.json().catch(() => ({}));
+  throw new Error(Array.isArray(detail) ? detail.map(d => d.msg.replace("Value error, ", "")).join(". ") : detail || "Something went wrong");
+}
+
+function statusText(job) {
+  const status = { queued: "Waiting", running: job.step || "Starting", done: job.clips.length === 1 ? "1 clip" : `${job.clips.length} clips`,
+                   failed: job.error === "cancelled" ? "Cancelled" : "Did not work" }[job.state];
+  return `${status} · added ${new Date(job.created_at * 1000).toLocaleString()}`;
+}
+
+function draw(job) {
+  const act = (label, what) => make("button", { type: "button", textContent: label, onclick: async event => {
+    event.target.disabled = true;
+    try { await send(`/jobs/${job.id}/${what}`); } catch (error) { problem(error.message); }
+    refresh();
+  } });
+  const head = make("div", { className: "head" },
+    make("div", {}, make("div", { className: "title", textContent: `VOD ${job.request.vod}` }),
+                    make("div", { className: "hint", textContent: statusText(job) })));
+  if (job.state === "queued" || job.state === "running") head.append(act("Cancel", "cancel"));
+  if (job.state === "failed") head.append(act("Try again", "retry"));
+  const card = make("section", { className: "job" }, head);
+  if (job.state === "failed" && job.error !== "cancelled") card.append(make("p", { className: "bad", textContent: job.error }));
+  if (job.clips.length) card.append(make("div", { className: "clips" }, ...job.clips.map(clip => {
+    const url = `/jobs/${job.id}/clips/${encodeURIComponent(clip.file)}`;
+    return make("div", { className: "clip" },
+      make("video", { src: url + "#t=0.1", controls: true, preload: "metadata" }),
+      make("p", { textContent: `${clip.rank}. At ${clock(clip.start_s)}` }),
+      make("a", { className: "button", href: url, download: clip.file, textContent: "Download" }));
+  })));
+  return card;
+}
+
+async function refresh() {
+  let jobs;
+  try { jobs = await (await fetch("/jobs")).json(); }
+  catch { problem("vodcut is not running. Start it again in the terminal, and this page will reconnect."); return; }
+  if ($("problem").textContent.startsWith("vodcut is not running")) problem("");
+  $("empty").hidden = jobs.length > 0;
+  jobs.forEach((job, index) => {
+    const key = JSON.stringify([job.state, job.error, job.clips]);
+    const old = shown.get(job.id);
+    if (old?.key !== key) {
+      const card = draw(job);
+      if (old) old.card.replaceWith(card);
+      shown.set(job.id, { key, card });
+    }
+    const { card } = shown.get(job.id);
+    const line = card.querySelector(".head .hint"), text = statusText(job);  // only the text, so buttons stay put
+    if (line.textContent !== text) line.textContent = text;
+    if ($("jobs").children[index] !== card) $("jobs").insertBefore(card, $("jobs").children[index] ?? null);
+  });
+  while ($("jobs").children.length > jobs.length) $("jobs").lastChild.remove();
+}
+
+$("form").onsubmit = async event => {
+  event.preventDefault();
+  problem("");
+  $("go").disabled = true;
+  try {
+    await send("/jobs", { vod: $("vod").value, top_k: Number($("count").value), names: $("names").value,
+                          hq: $("hq").checked, captions: $("captions").checked });
+    $("vod").value = "";
+  } catch (error) { problem(error.message); }
+  $("go").disabled = false;
+  refresh();
+};
+(async function loop() { await refresh(); setTimeout(loop, 1500); })();
+</script>
+</body>
+</html>

@@ -62,6 +62,7 @@ class Job(BaseModel):
     lane: Lane = Lane.CPU
     attempts: int = 0  # in the current lane
     error: str | None = None  # of the last failed attempt
+    step: str | None = None  # what is happening now, in words; only in the simple mode (local.py)
     created_at: float
     updated_at: float
     clips: list[Clip] = []

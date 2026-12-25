@@ -24,9 +24,15 @@ from vodcut.config import RenderConfig, ScoringConfig
 from vodcut.ingest import media
 from vodcut.ingest.chat import load_chat, load_streamer
 from vodcut.ingest.download import (
+    DownloadError,
+    Runner,
+    ToolMissingError,
     VodBusyError,
+    VodPaths,
     download_chat,
     download_video,
+    run_visible,
+    run_with_percent,
     stream_url,
     vod_lock,
     vod_paths,
@@ -89,6 +95,8 @@ class Stages:
     scoring: ScoringConfig = field(default_factory=ScoringConfig)
     render: RenderConfig = field(default_factory=RenderConfig)
     max_height: int | None = None
+    # Told what is happening, if set; may raise to stop. Without it, tools show their own progress.
+    progress: Callable[[str], None] | None = None
     _encoder: str | None = None
     _transcriber: Transcriber | None = None
     _loaded_on: str | None = None
@@ -100,6 +108,22 @@ class Stages:
             return []
         return self.make_clips(job, timings)
 
+    def run_all(self, job: Job, timings: list[StageTiming], progress: Callable[[str], None]) -> list[Clip]:
+        """Both lanes, one after the other, for the simple mode."""
+        self.progress = progress
+        self.select(job, timings)
+        return self.make_clips(job, timings)
+
+    def _say(self, step: str) -> None:
+        if self.progress is not None:
+            self.progress(step)
+
+    def _downloading(self, what: str) -> Runner:
+        self._say(f"Downloading the {what}")
+        if self.progress is None:
+            return run_visible
+        return run_with_percent(lambda percent: self._say(f"Downloading the {what}, {percent}%"))
+
     def _windows_file(self, job: Job) -> Path:
         return job_folder(self.data_dir, job.id) / "windows.json"
 
@@ -109,11 +133,16 @@ class Stages:
         if target.exists():
             return
         paths = vod_paths(self.data_dir, job.request.vod)
-        with wait_for_vod(paths.video.parent):
-            with stage("download_chat", sink=timings, job_id=job.id):
-                download_chat(job.request.vod, paths.chat)
-            with stage("download_video", sink=timings, job_id=job.id):
-                download_video(job.request.vod, paths.video, self.max_height)
+        try:
+            self._download(job, paths, timings)
+        except ToolMissingError:
+            raise
+        except DownloadError as exc:
+            raise DownloadError(
+                f"could not download VOD {job.request.vod}. Check the link: the VOD may be deleted or for "
+                f"subscribers only. The terminal shows the details ({exc})"
+            ) from exc
+        self._say("Finding the best moments")
         windows, skipped = choose_windows(
             paths.video,
             load_chat(paths.chat),
@@ -131,6 +160,14 @@ class Stages:
             "skipped_dark": [[w.start_s, w.end_s] for w in skipped],
         })  # fmt: skip
         write_once(target, text)
+
+    def _download(self, job: Job, paths: VodPaths, timings: list[StageTiming]) -> None:
+        with wait_for_vod(paths.video.parent):
+            with stage("download_chat", sink=timings, job_id=job.id):
+                download_chat(job.request.vod, paths.chat, self._downloading("chat"))
+            with stage("download_video", sink=timings, job_id=job.id):
+                run = self._downloading("video")
+                download_video(job.request.vod, paths.video, self.max_height, run)
 
     def make_clips(self, job: Job, timings: list[StageTiming]) -> list[Clip]:
         request = job.request
@@ -164,6 +201,7 @@ class Stages:
             names = merge_names(saved, split_names(request.names))
             transcribe = self._speech(add_names(cfg.hotwords, ", ".join(names)), job, timings)
         for clip in missing:
+            self._say(f"Making clip {clip.rank} of {len(clips)}")
             target = folder / clip.file
             render_clip(
                 video, clip.start_s, clip.end_s, target, cfg, self._encoder, transcribe, timings, url, job.id
@@ -173,6 +211,7 @@ class Stages:
     def _speech(self, hotwords: str, job: Job, timings: list[StageTiming]) -> Transcriber:
         # A different device than it was loaded on: the GPU failed during an earlier job. Try it again.
         if self._transcriber is None or self._transcriber.device != self._loaded_on:
+            self._say("Loading the speech model")
             with stage("load_asr", sink=timings, job_id=job.id):
                 self._transcriber = load_transcriber(
                     self.render.whisper_model, self.render.language, hotwords

@@ -19,11 +19,17 @@ Needs Windows or Linux, [uv](https://docs.astral.sh/uv/) and ffmpeg. An NVIDIA G
 ```powershell
 uv sync
 uv run vodcut doctor                                    # says what is missing and how to get it
+uv run vodcut app                                       # opens a page: paste a VOD link, get clips
+```
+
+Or without the page:
+
+```powershell
 uv run vodcut download <vod link> --max-height 480      # video and chat
 uv run vodcut render data/vods/<id>/video.mp4 --chat data/vods/<id>/chat.json --top-k 5 --hq
 ```
 
-The clips are in `data/vods/<id>/clips`. `--hq` takes the picture from Twitch in full quality, only
+These clips are in `data/vods/<id>/clips`. `--hq` takes the picture from Twitch in full quality, only
 for the seconds that are needed. `vodcut names <streamer> "Name, Name"` teaches the captions how to
 spell the names a streamer uses.
 

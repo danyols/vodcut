@@ -17,7 +17,7 @@ dependencies = [
     "nvidia-cublas-cu12>=12,<13; sys_platform == 'win32'",
     "nvidia-cudnn-cu12>=9,<10; sys_platform == 'win32'",
     "httpx>=0.28.1",
-    "fastapi>=0.115",
+    "fastapi>=0.132",
     "uvicorn>=0.30",
 ]
 

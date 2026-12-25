@@ -37,6 +37,10 @@ class DownloadError(RuntimeError):
     """A download did not produce a usable file. The message says why."""
 
 
+class ToolMissingError(DownloadError):
+    """A program that downloads something is not installed."""
+
+
 class VodBusyError(DownloadError):
     """Another process is downloading this VOD."""
 
@@ -165,10 +169,45 @@ def run_visible(args: list[str]) -> int:
     return subprocess.run(args, stdin=subprocess.DEVNULL, stdout=sys.stderr, check=False).returncode
 
 
+# "[download]  12.3% of ~4GiB" from yt-dlp, "[STATUS] - Downloading 12%" from TwitchDownloaderCLI
+_PERCENT = re.compile(r"\s*\[(?:download|STATUS)\][^%]*?(\d{1,3})(?:\.\d+)?%")
+
+
+def run_with_percent(report: Callable[[int], None]) -> Runner:
+    """A runner that also reports the percentage a tool prints. ``report`` may raise to stop it."""
+
+    def run(args: list[str]) -> int:
+        logger.info("running: %s", subprocess.list2cmdline(args))
+        last = -1
+        with subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ) as process:
+            try:
+                for line in process.stdout or ():  # a progress bar's \r also ends a line
+                    found = _PERCENT.match(line)
+                    if found is None:
+                        sys.stderr.write(line)
+                    elif int(found[1]) != last:
+                        last = int(found[1])
+                        report(last)
+            except BaseException:
+                process.kill()
+                raise
+            return process.wait()
+
+    return run
+
+
 def _fetch(tool: str, args: list[str], partial: Path, run: Runner) -> None:
     code = run(args)
     if code != 0:
-        raise DownloadError(f"{tool} failed with exit code {code}; its own message is above")
+        raise DownloadError(f"{tool} failed with exit code {code}; its own message is in the terminal")
     if not partial.is_file():
         raise DownloadError(f"{tool} reported success but wrote no file at {partial}")
 
@@ -215,7 +254,7 @@ def download_chat(video_id: str, target: Path, run: Runner = run_visible) -> boo
     try:
         _fetch("TwitchDownloaderCLI", chat_command(video_id, partial), partial, run)
     except FileNotFoundError as exc:
-        raise DownloadError(
+        raise ToolMissingError(
             f"TwitchDownloaderCLI is not on PATH; get it from {TWITCH_DOWNLOADER_URL}, "
             "or use --no-chat to skip the chat replay"
         ) from exc

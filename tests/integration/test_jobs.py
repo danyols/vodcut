@@ -28,7 +28,14 @@ from vodcut.api.worker import Worker
 from vodcut.config import RenderConfig, load_scoring_config
 from vodcut.core import Window
 from vodcut.ingest import media
-from vodcut.ingest.download import VodBusyError, vod_lock, vod_paths
+from vodcut.ingest.download import (
+    DownloadError,
+    ToolMissingError,
+    VodBusyError,
+    run_visible,
+    vod_lock,
+    vod_paths,
+)
 from vodcut.ingest.media import MediaError
 from vodcut.names import save_names
 from vodcut.render.captions import Word
@@ -279,3 +286,41 @@ def test_a_job_uses_the_streamers_saved_names(data_dir: Path, monkeypatch: pytes
     vod_paths(data_dir, "123").chat.write_text(json.dumps(chat))
     stages.make_clips(job, [])
     assert heard[0].endswith(", Lacy, Chibu")
+
+
+def test_a_vod_that_cannot_be_downloaded_says_what_to_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(*args: Any) -> bool:
+        raise DownloadError("exit code 1")
+
+    monkeypatch.setattr(stages_module, "download_chat", fails)
+    with pytest.raises(DownloadError, match=r"VOD 123\. Check the link.*exit code 1"):
+        make_stages(tmp_path).select(cpu_job(), [])
+
+
+def test_the_simple_mode_does_both_lanes_and_says_what_it_is_doing(data_dir: Path) -> None:
+    steps: list[str] = []
+    clips = make_stages(data_dir).run_all(cpu_job(), [], steps.append)
+    assert len(clips) == 1
+    assert "Finding the best moments" in steps
+    assert steps[-1] == "Making clip 1 of 1"
+
+
+def test_downloads_report_progress_only_to_someone_who_asked(tmp_path: Path) -> None:
+    """The page gets percentages; a worker in a terminal lets the tool show its own progress."""
+    stages = make_stages(tmp_path)
+    assert stages._downloading("video") is run_visible
+    steps: list[str] = []
+    stages.progress = steps.append
+    stages._downloading("video")([sys.executable, "-c", "print('[download] 40.0% of 1GiB')"])
+    assert steps == ["Downloading the video", "Downloading the video, 40%"]
+
+
+def test_a_missing_tool_is_not_blamed_on_the_vod(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(*args: Any) -> bool:
+        raise ToolMissingError("TwitchDownloaderCLI is not on PATH")
+
+    monkeypatch.setattr(stages_module, "download_chat", missing)
+    with pytest.raises(ToolMissingError, match=r"^TwitchDownloaderCLI is not on PATH$"):
+        make_stages(tmp_path).select(cpu_job(), [])

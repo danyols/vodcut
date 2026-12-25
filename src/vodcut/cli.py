@@ -6,8 +6,11 @@ import io
 import json
 import logging
 import os
+import socket
 import sys
 import tempfile
+import threading
+import webbrowser
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -53,6 +56,7 @@ from vodcut.ingest import media
 from vodcut.ingest.chat import load_chat, load_streamer
 from vodcut.ingest.download import (
     DownloadError,
+    VodBusyError,
     download_chat,
     download_video,
     parse_video_id,
@@ -154,7 +158,13 @@ def score_command(
     typer.echo(json.dumps(payload, indent=2))
 
 
-DATA_DIR_OPTION = typer.Option(Path("data"), "--data-dir", help="Where VODs, snapshots and runs are kept.")
+DATA_DIR_OPTION = typer.Option(
+    Path("data"),
+    "--data-dir",
+    envvar="VODCUT_DATA_DIR",
+    show_envvar=False,
+    help="Where VODs, clips and runs are kept. Can be set for good with VODCUT_DATA_DIR in .env.",
+)
 
 
 OLD_VOD_DAYS = 60  # snapshot warns past this: one or more requests per day of age
@@ -575,6 +585,42 @@ def _job_queue(redis_url: str) -> JobQueue:
         typer.echo(f"error: Redis is not reachable ({exc}). Start it: docker compose up -d redis", err=True)
         raise typer.Exit(1) from exc
     return JobQueue(client)
+
+
+@app.command("app")
+def app_command(
+    port: int = typer.Option(8000, "--port", min=1, max=65535),
+    data_dir: Path = DATA_DIR_OPTION,
+    config: Path | None = typer.Option(None, "--config", help="TOML file with [scoring] and [render]."),
+    browser: bool = typer.Option(True, "--browser/--no-browser", help="Open the page."),
+) -> None:
+    """Open a page in the browser for making clips. Needs nothing else: no Docker, no Redis."""
+    from vodcut.api.local import LocalJobs, run_local
+    from vodcut.api.stages import Stages
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    # On Windows asyncio logs a traceback whenever a browser drops a connection, as video players do.
+    logging.getLogger("asyncio").setLevel(logging.CRITICAL)
+    url = f"http://127.0.0.1:{port}"
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            typer.echo(f"error: {url} is already in use. Is vodcut open in another terminal?", err=True)
+            raise typer.Exit(1)
+    try:
+        stages = Stages(data_dir, load_scoring_config(config), load_render_config(config), 480)
+        with vod_lock(data_dir / "jobs"):  # two of them would do the same jobs
+            jobs = LocalJobs(data_dir, stages.run_all)
+            typer.echo(f"vodcut is at {url}\nVODs and clips are kept in {data_dir.resolve()}")
+            typer.echo("Ctrl+C closes it.")
+            if browser:
+                threading.Timer(1.5, webbrowser.open, [url]).start()
+            run_local(jobs, data_dir, port)
+    except VodBusyError as exc:
+        typer.echo(f"error: vodcut is already open with the data folder {data_dir}", err=True)
+        raise typer.Exit(1) from exc
+    except (ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
 
 
 @app.command("serve")

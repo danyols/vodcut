@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
+from typing import Protocol
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
@@ -13,7 +15,6 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from vodcut.api.jobs import Clip, Job, JobRequest
-from vodcut.api.queue import JobQueue
 from vodcut.api.stages import clips_folder
 
 logger = logging.getLogger("vodcut.api")
@@ -21,8 +22,20 @@ logger = logging.getLogger("vodcut.api")
 LOCAL_HOSTS = ("localhost", "127.0.0.1")
 
 
-def create_app(queue: JobQueue, data_dir: Path, hosts: Sequence[str] = LOCAL_HOSTS) -> FastAPI:
-    app = FastAPI(title="vodcut", description="Highlight clips from Twitch VODs.")
+class JobStore(Protocol):
+    """Where jobs go: the Redis queue, or the list of the simple mode."""
+
+    def submit(self, request: JobRequest) -> Job: ...
+    def get(self, job_id: str) -> Job | None: ...
+
+
+def create_app(
+    queue: JobStore,
+    data_dir: Path,
+    hosts: Sequence[str] = LOCAL_HOSTS,
+    lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
+) -> FastAPI:
+    app = FastAPI(title="vodcut", description="Highlight clips from Twitch VODs.", lifespan=lifespan)
     # There is no login, so a web page the user visits must not reach this through a domain
     # name that it points at 127.0.0.1 (DNS rebinding).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(hosts))
