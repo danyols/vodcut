@@ -92,6 +92,35 @@ def chat_command(video_id: str, output: Path) -> list[str]:
     ]  # fmt: skip
 
 
+# --- full quality, for rendering --------------------------------------------------------
+
+
+def _capture(args: list[str]) -> str:
+    done = subprocess.run(
+        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=sys.stderr, text=True, check=False
+    )
+    return done.stdout if done.returncode == 0 else ""
+
+
+def stream_url(video_id: str, capture: Callable[[list[str]], str] = _capture) -> str:
+    """The address of a VOD in its best quality, which ffmpeg can seek in directly.
+
+    It carries a temporary access token: do not log it.
+    """
+    found = capture([
+        sys.executable, "-m", "yt_dlp",
+        "--ignore-config", "--no-playlist", "--no-warnings", "--quiet",
+        "--format", "best", "--get-url",
+        f"https://www.twitch.tv/videos/{video_id}",
+    ]).split()  # fmt: skip
+    if len(found) != 1:
+        raise DownloadError(
+            f"could not get the full-quality stream of VOD {video_id} (it may have expired); "
+            "render without --hq to use the downloaded file"
+        )
+    return found[0]
+
+
 # --- one download at a time -------------------------------------------------------------
 
 

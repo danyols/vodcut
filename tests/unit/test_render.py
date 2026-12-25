@@ -1,0 +1,173 @@
+"""ASR fallback, encoder choice, render settings and clip selection. No GPU, no ffmpeg."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+from typer.testing import CliRunner
+
+from vodcut import cli
+from vodcut.config import RenderConfig, load_render_config
+from vodcut.ingest import media
+from vodcut.render.asr import AsrError, Transcriber, load_transcriber
+from vodcut.render.captions import Word
+from vodcut.render.render import choose_encoder, clip_name, parse_box, parse_span, vod_id_of, words_in_clip
+
+
+class FakeModel:
+    """Like faster-whisper: transcribe() is lazy, so a broken GPU only fails on iteration."""
+
+    def __init__(self, fail: bool = False, fail_after: int = 10**6) -> None:
+        self.fail = fail
+        self.fail_after = fail_after  # calls that work before it breaks
+        self.options: dict[str, Any] = {}
+
+    def transcribe(self, audio: Any, **options: Any) -> tuple[Any, None]:
+        self.options = options
+        self.fail_after -= 1
+        broken = self.fail or self.fail_after < 0
+
+        def segments() -> Any:
+            if broken:
+                raise RuntimeError("cudnn_ops64_9.dll not found")
+            yield SimpleNamespace(words=[SimpleNamespace(start=0.5, end=0.9, word=" hey")])
+            yield SimpleNamespace(words=None)
+
+        return segments(), None
+
+
+def test_words_come_from_every_segment() -> None:
+    model = FakeModel()
+    transcriber = Transcriber(lambda device: model, "cpu", language=None, hotwords="lowkey")
+    assert transcriber(np.zeros(16000, dtype=np.float32)) == [Word(0.5, 0.9, " hey")]
+    assert model.options["word_timestamps"] is True  # without it there are no captions at all
+    assert model.options["vad_filter"] is True
+    assert model.options["hotwords"] == "lowkey"
+
+
+def test_a_gpu_that_fails_during_a_real_clip_is_replaced_by_the_cpu(caplog: pytest.LogCaptureFixture) -> None:
+    made: list[str] = []
+
+    def make(name: str, device: str) -> FakeModel:
+        made.append(device)
+        return FakeModel(fail_after=1 if device == "cuda" else 99)  # only the start-up check passes
+
+    transcriber = load_transcriber("small", None, "", make)
+    assert transcriber(np.zeros(16000, dtype=np.float32)) == [Word(0.5, 0.9, " hey")]
+    assert transcriber.device == "cpu"
+    transcriber(np.zeros(16000, dtype=np.float32))
+    assert made == ["cuda", "cpu"]  # and it stays there
+    assert "falls back" in caplog.text
+
+
+def test_speech_recognition_that_fails_everywhere_is_one_clear_error() -> None:
+    transcriber = load_transcriber(
+        "small", None, "", lambda name, device: FakeModel(fail_after=1 if device == "cuda" else 0)
+    )
+    with pytest.raises(AsrError, match="cudnn"):
+        transcriber(np.zeros(16000, dtype=np.float32))
+
+
+def test_gpu_is_used_when_a_real_inference_works() -> None:
+    asked: list[str] = []
+
+    def make(name: str, device: str) -> FakeModel:
+        asked.append(device)
+        return FakeModel()
+
+    assert load_transcriber("small", None, "", make).device == "cuda"
+    assert asked == ["cuda"]
+
+
+def test_a_gpu_that_loads_but_cannot_run_falls_back_and_says_so(caplog: pytest.LogCaptureFixture) -> None:
+    transcriber = load_transcriber("small", None, "", lambda name, device: FakeModel(fail=device == "cuda"))
+    assert transcriber.device == "cpu"
+    assert "cudnn_ops64_9.dll" in caplog.text
+
+
+def test_encoder_is_nvenc_only_if_a_test_encode_works(caplog: pytest.LogCaptureFixture) -> None:
+    assert choose_encoder("auto", lambda: None) == "h264_nvenc"
+    assert choose_encoder("auto", lambda: "driver too old") == "libx264"
+    assert "driver too old" in caplog.text
+    assert choose_encoder("libx264", lambda: pytest.fail("must not probe")) == "libx264"
+
+
+def test_words_are_clamped_to_the_clip() -> None:
+    spoken = [Word(-0.1, 0.4, "a"), Word(2.8, 3.4, "b"), Word(3.2, 3.5, "c"), Word(-2.0, -1.0, "d")]
+    assert words_in_clip(spoken, 3.0) == [Word(0.0, 0.4, "a"), Word(2.8, 3.0, "b")]
+
+
+def test_words_without_a_length_are_kept() -> None:
+    """Whisper gives some real words the same start and end. They were spoken all the same."""
+    assert words_in_clip([Word(1.0, 1.0, "have")], 3.0) == [Word(1.0, 1.0, "have")]
+
+
+@pytest.mark.parametrize(
+    ("text", "span"),
+    [("90-120", (90.0, 120.0)), ("1:30-2:00", (90.0, 120.0)), ("1:00:00-1:00:20.5", (3600.0, 3620.5))],
+)
+def test_parse_span(text: str, span: tuple[float, float]) -> None:
+    assert parse_span(text) == span
+
+
+@pytest.mark.parametrize("text", ["", "90", "120-90", "a-b", "-5-10", "1:2:3:4-9", "nan-5"])
+def test_parse_span_rejects_nonsense(text: str) -> None:
+    with pytest.raises(ValueError, match="span"):
+        parse_span(text)
+
+
+def test_clip_names_sort_by_rank_and_show_the_time() -> None:
+    assert clip_name(3, 3725.4) == "clip_03_1h02m05s.mp4"
+
+
+def test_clip_audio_command_seeks_first() -> None:
+    args = media.clip_audio_command(Path("v.mp4"), 10.0, 40.0, 16000)
+    assert args.index("-ss") < args.index("-i")
+    assert args[args.index("-t") + 1] == "30.000"
+
+
+def test_render_config_comes_from_its_own_table(tmp_path: Path) -> None:
+    path = tmp_path / "c.toml"
+    path.write_text("[render]\nfacecam = [0.0, 0.1, 0.25, 0.25]\nmax_words = 2\n", encoding="utf-8")
+    cfg = load_render_config(path)
+    assert cfg.facecam == (0.0, 0.1, 0.25, 0.25)
+    assert cfg.max_words == 2
+    assert load_render_config(None) == RenderConfig()
+    with pytest.raises(ValueError, match="frame"):
+        RenderConfig(facecam=(0.9, 0.0, 0.5, 0.5))
+    with pytest.raises(ValueError, match="too small"):
+        RenderConfig(facecam=(0.0, 0.0, 0.002, 0.002))
+
+
+@pytest.mark.parametrize("text", ["0,0,0.3", "a,b,c,d", ""])
+def test_facecam_needs_four_numbers(text: str) -> None:
+    with pytest.raises(ValueError, match="four"):
+        parse_box(text)
+
+
+def test_full_quality_needs_a_vod_folder() -> None:
+    assert vod_id_of(Path("data/vods/123/video.mp4")) == "123"
+    with pytest.raises(ValueError, match="--hq"):
+        vod_id_of(Path("holiday.mp4"))
+
+
+def test_signed_urls_never_reach_an_error_message() -> None:
+    message = media.hide_urls("Error opening https://x.example/a.m3u8?token=s3cret: 403")
+    assert message == "Error opening <url>: 403"
+
+
+def test_render_command_reports_a_missing_video_in_one_line(tmp_path: Path) -> None:
+    result = CliRunner().invoke(cli.app, ["render", str(tmp_path / "no.mp4"), "--at", "0-5"])
+    assert result.exit_code == 1
+    assert "error:" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_frame_command_draws_a_ruler_in_tenths() -> None:
+    args = media.frame_command(Path("v.mp4"), 90.0, Path("f.png"))
+    assert args.index("-ss") < args.index("-i")
+    assert "drawgrid=w=iw/10:h=ih/10" in args[args.index("-vf") + 1]

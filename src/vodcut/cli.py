@@ -14,7 +14,7 @@ import typer
 from dotenv import find_dotenv, load_dotenv
 
 from vodcut import __version__, doctor
-from vodcut.config import ScoringConfig, load_scoring_config
+from vodcut.config import RenderConfig, ScoringConfig, load_render_config, load_scoring_config
 from vodcut.eval.ground_truth import merge_moments, usable_clips
 from vodcut.eval.harness import MIN_USABLE_CLIPS
 from vodcut.eval.helix import HelixClient, HelixError, Progress
@@ -47,11 +47,22 @@ from vodcut.ingest.download import (
     download_chat,
     download_video,
     parse_video_id,
+    stream_url,
     vod_lock,
     vod_paths,
 )
 from vodcut.ingest.media import MediaError
 from vodcut.pipeline import check_weights, score_vod
+from vodcut.render.asr import AsrError, load_transcriber
+from vodcut.render.render import (
+    choose_encoder,
+    clip_name,
+    parse_box,
+    parse_span,
+    parse_time,
+    render_clip,
+    vod_id_of,
+)
 from vodcut.scorers.registry import DEFAULT_SCORERS
 from vodcut.timing import StageTiming, stage
 
@@ -340,3 +351,95 @@ def sweep_lag_command(
         raise typer.Exit(1) from exc
     typer.echo(section)
     typer.echo(f"run record: {path}", err=True)
+
+
+@app.command("render")
+def render_command_(
+    video: Path = typer.Argument(..., help="Local video file, e.g. data/vods/<id>/video.mp4."),
+    chat: Path | None = typer.Option(None, "--chat", help="Chat log JSON, used to pick the clips."),
+    at: list[str] = typer.Option(
+        [], "--at", help="Render this stretch, e.g. 1:30-2:00, and skip scoring. Repeatable."
+    ),
+    top_k: int | None = typer.Option(None, "--top-k", min=1, help="How many of the best clips to render."),
+    out: Path | None = typer.Option(None, "--out", help="Output folder. Default: clips/ beside the video."),
+    facecam: str | None = typer.Option(
+        None, "--facecam", help="left,top,width,height as fractions: puts the facecam above the gameplay."
+    ),
+    hq: bool = typer.Option(
+        False, "--hq", help="Take the picture from Twitch in full quality, only for the clips rendered."
+    ),
+    captions: bool = typer.Option(True, "--captions/--no-captions", help="Burn in captions."),
+    encoder: str | None = typer.Option(None, "--encoder", help="auto, h264_nvenc or libx264."),
+    config: Path | None = typer.Option(None, "--config", help="TOML file with [scoring] and [render]."),
+) -> None:
+    """Find a video's best clips and render them as captioned vertical videos."""
+    timings: list[StageTiming] = []
+    clips: list[dict[str, object]] = []
+    try:
+        cfg = load_render_config(config)
+        changes: dict[str, object] = {}
+        if facecam is not None:
+            changes["facecam"] = parse_box(facecam)
+        if encoder is not None:
+            changes["encoder"] = encoder
+        cfg = RenderConfig(**{**cfg.model_dump(), **changes})
+        spans = [parse_span(text) for text in at]
+        info = media.probe(video)
+        if not info.has_video:
+            raise ValueError(f"{video} has no picture to render")
+        if captions and not info.has_audio:
+            typer.echo("the video has no sound, so there will be no captions", err=True)
+            captions = False
+        duration_s = info.duration_s
+        picture_url = None
+        if hq:
+            with stage("stream_url", sink=timings):
+                picture_url = stream_url(vod_id_of(video))
+        late = [text for text, (_, end_s) in zip(at, spans, strict=True) if end_s > duration_s]
+        if late:
+            raise ValueError(f"{', '.join(late)} ends after the video does ({duration_s:.0f}s)")
+        if not spans:
+            messages = load_chat(chat) if chat is not None else None
+            result = score_vod(video, messages, load_scoring_config(config), top_k=top_k)
+            timings += result.timings
+            spans = [(window.start_s, window.end_s) for window in result.windows]
+
+        folder = out if out is not None else video.parent / "clips"
+        chosen = choose_encoder(cfg.encoder)
+        transcribe = None
+        if captions and spans:
+            with stage("load_asr", sink=timings):
+                transcribe = load_transcriber(cfg.whisper_model, cfg.language, cfg.hotwords)
+        for rank, (start_s, end_s) in enumerate(spans, start=1):
+            typer.echo(f"rendering clip {rank} of {len(spans)}", err=True)
+            target = folder / clip_name(rank, start_s)
+            render_clip(video, start_s, end_s, target, cfg, chosen, transcribe, timings, picture_url)
+            clips.append({"rank": rank, "start_s": start_s, "end_s": end_s, "file": str(target)})
+    except (AsrError, DownloadError, MediaError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    payload = {
+        "encoder": chosen,
+        "clips": clips,
+        "timings": [{"stage": t.name, "seconds": round(t.seconds, 4)} for t in timings],
+    }
+    typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command("frame")
+def frame_command_(
+    video: Path = typer.Argument(..., help="Local video file."),
+    at: str = typer.Argument(..., help="When, e.g. 1:30 or 1:02:03."),
+    out: Path = typer.Option(Path("frame.png"), "--out", help="Image to write."),
+) -> None:
+    """Save one frame with a ruler grid (tenths), for reading off a --facecam position."""
+    try:
+        at_s = parse_time(at)
+        duration_s = media.probe_duration(video)
+        if at_s >= duration_s:
+            raise ValueError(f"{at} is past the end of the video (it ends at {duration_s:.0f}s)")
+        media.save_frame(video, at_s, out)
+    except (MediaError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(str(out))

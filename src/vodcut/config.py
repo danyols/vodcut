@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
-from typing import Self
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 DEFAULT_KEYWORDS: tuple[str, ...] = (
     # Reaction emotes and phrases. Matching is whole-token and case-insensitive.
@@ -78,13 +78,55 @@ class ScoringConfig(BaseModel):
         return self._bins(self.window_s)
 
 
+class RenderConfig(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+    facecam: tuple[float, float, float, float] | None = Field(
+        None,
+        description="Facecam as fractions of the frame: left, top, width, height. "
+        "Set: facecam above gameplay. Not set: the whole picture over a blurred background.",
+    )
+    encoder: Literal["auto", "h264_nvenc", "libx264"] = "auto"
+    whisper_model: str = Field("small", description="faster-whisper model used for the captions.")
+    language: str | None = Field(None, description="Spoken language, e.g. 'en'. Not set: detected per clip.")
+    hotwords: str = Field(
+        "lowkey, highkey, bro, chat, no cap, bruh, gonna, W, L",
+        description="Words the captions should expect, such as slang, emotes and names. "
+        "Without this, 'lowkey' came out as 'Loki'.",
+    )
+    max_words: int = Field(4, ge=1, description="Words per caption.")
+    max_chars: int = Field(22, ge=1, description="Characters per caption.")
+    max_gap_s: float = Field(0.8, ge=0, description="A longer pause than this ends a caption.")
+
+    @field_validator("facecam")
+    @classmethod
+    def _inside_frame(
+        cls, box: tuple[float, float, float, float] | None
+    ) -> tuple[float, float, float, float] | None:
+        if box is not None:
+            x, y, w, h = box
+            if min(x, y) < 0 or min(w, h) <= 0 or x + w > 1 + 1e-9 or y + h > 1 + 1e-9:
+                raise ValueError(f"facecam must lie inside the frame (fractions from 0 to 1), got {box}")
+            if min(w, h) < 0.02:
+                raise ValueError(f"facecam is too small to show: {box}")
+        return box
+
+
+def _load_table(path: Path | None, name: str) -> dict[str, Any]:
+    if path is None:
+        return {}
+    with path.open("rb") as handle:
+        table = tomllib.load(handle).get(name, {})
+    if not isinstance(table, dict):
+        raise ValueError(f"'{name}' in {path} must be a table ([{name}]), not {type(table).__name__}")
+    return table
+
+
 def load_scoring_config(path: Path | None) -> ScoringConfig:
     """Read the ``[scoring]`` table of a TOML file. No file, or no table, means defaults."""
-    if path is None:
-        return ScoringConfig()
-    with path.open("rb") as handle:
-        data = tomllib.load(handle)
-    table = data.get("scoring", {})
-    if not isinstance(table, dict):
-        raise ValueError(f"'scoring' in {path} must be a table ([scoring]), not {type(table).__name__}")
-    return ScoringConfig(**table)
+    return ScoringConfig(**_load_table(path, "scoring"))
+
+
+def load_render_config(path: Path | None) -> RenderConfig:
+    """Read the ``[render]`` table of a TOML file. No file, or no table, means defaults."""
+    return RenderConfig(**_load_table(path, "render"))

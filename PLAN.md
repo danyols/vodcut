@@ -7,7 +7,7 @@ Status: **approved 2026-11-16**. Working through milestones in order.
 | M0 | `doctor`, repo scaffold, test setup | **done** 2026-11-16 (reviewed; ffmpeg + NVENC checks still to be confirmed on this machine once ffmpeg is installed) |
 | M1 | Offline scoring on local file + chat JSON | **done** 2026-11-16 (reviewed, findings fixed) |
 | M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client, harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (run by Dan against the real API 2026-12-24), `vodcut eval` (on the fixture). `vodcut sweep-lag` (on the fixture). Still to do: run the eval and the sweep on the dev VODs. Reviewed by two subagents 2026-12-24, findings fixed. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
-| M3 | Render: NVENC, captions, 9:16 | not started |
+| M3 | Render: NVENC, captions, 9:16 | **done** 2026-12-24. Tested: both layouts, captions, ASR with CPU fallback, encoder choice, `vodcut render` (with `--hq` for full-quality picture), `vodcut frame`. Real 20 s clip rendered with NVENC and GPU ASR 2026-12-24; Dan confirmed the captions are in step. Reviewed by a subagent, findings fixed. |
 | M4 | Job queue + API | not started |
 | M5 | Benchmarks | not started |
 | Stretch | Search-first mode (transcript + OCR) | after M5 only |
@@ -23,6 +23,10 @@ Checked on 2026-11-16, before planning:
 | ffmpeg | installed 2026-11-16: 9.0.2 full build (winget) | NVDEC and libass present. |
 | Docker | 29.9.2 | Redis runs in Docker; no WSL setup needed. |
 | WSL | Ubuntu, WSL2 | Available as a fallback, not used. |
+
+**Second PC (found 2026-12-24).** The table above describes the laptop. M2 and M3 work since
+2026-12-24 ran on a desktop: RTX 2080, 8 GB, driver 610.88. NVENC and GPU whisper both work
+there. Benchmarks (M5) must name the machine, and never mix the two in one table.
 
 Decision: **run natively on Windows**, Redis in Docker. Native gives direct NVENC/CUDA access
 with no GPU passthrough layer to debug. The cost is that some Python queue libraries do not
@@ -120,7 +124,9 @@ One ffmpeg process per clip:
 - `filter_complex`: crop facecam box → scale to 1080x608 (top); crop gameplay → scale to
   1080x1312 (bottom); `vstack` → 1080x1920; burn captions with libass.
 - Encode `h264_nvenc`; fall back to `libx264` if the capability probe failed.
-- Facecam box comes from a per-streamer profile in config. No auto-detection in v1.
+- Two layouts (changed in M3, DECISIONS.md D22): with a facecam box, the split above; without
+  one, the whole picture over a blurred copy. Streams switch scenes within a VOD, so the box
+  belongs to a clip or a config file, not to a streamer. No auto-detection in v1.
 
 Captions: faster-whisper runs **only on the selected clips**, not the whole VOD. That is the
 single biggest performance decision in the project: ASR cost scales with minutes of output,
@@ -249,7 +255,7 @@ Docs (DECISIONS.md, LEARNING.md) grow with each milestone rather than being writ
 | M0 | Run the installs `doctor` lists (ffmpeg; likely an NVIDIA driver update). I will not install system software without asking. |
 | M2 | Twitch app Client ID + Secret (dev.twitch.tv → Register Your Application) in `.env`. |
 | M2 | About 6 recent VOD IDs across 2–3 streamers (3 dev, 3 test), each likely to have 20+ clips. VODs expire, so pick ones from the last few days. |
-| M3 | Facecam bounding box for each streamer (I will give you a command that grabs a frame to measure it on). |
+| M3 | Facecam box for the clips that need the split layout. Measure it on the grid drawn by `vodcut frame <video> <time>`. |
 
 Work that does not depend on these continues while they are pending.
 
@@ -283,3 +289,5 @@ Work that does not depend on these continues while they are pending.
 - `timing.stage` log lines are emitted but the CLI does not configure logging, so they are not
   shown. To be decided with the job system (M4).
 - If yt-dlp is interrupted during its final container fix-up, a re-run skips that step.
+- `vodcut render`: if one clip of a run fails, the run stops. Clips already finished stay on disk
+  but are not listed. A variable-frame-rate source can lose some frames, though not sync.

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 
 from vodcut.core import FloatArray
 from vodcut.scorers.audio_rms import rms_dbfs
@@ -81,6 +82,30 @@ def audio_command(path: Path, sample_rate: int) -> list[str]:
         "-vn", "-af", "aresample=async=1:first_pts=0",
         "-ac", "1", "-ar", str(sample_rate),
         "-f", "s16le", "-",
+    ]  # fmt: skip
+
+
+def clip_audio_command(path: Path, start_s: float, end_s: float, sample_rate: int) -> list[str]:
+    """Like audio_command, for one stretch of the file."""
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{start_s:.3f}", "-t", f"{end_s - start_s:.3f}", "-i", str(path),
+        "-vn", "-af", "aresample=async=1:first_pts=0",
+        "-ac", "1", "-ar", str(sample_rate),
+        "-f", "s16le", "-",
+    ]  # fmt: skip
+
+
+def frame_command(path: Path, at_s: float, target: Path) -> list[str]:
+    """One frame as an image, with grid lines at every tenth of the width and height.
+
+    The lines are a ruler for reading off a facecam position as fractions of the frame.
+    """
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        "-ss", f"{at_s:.3f}", "-i", str(path),
+        "-frames:v", "1", "-vf", "drawgrid=w=iw/10:h=ih/10:t=1:c=yellow@0.8",
+        str(target),
     ]  # fmt: skip
 
 
@@ -206,10 +231,16 @@ def _require_file(path: Path) -> None:
         raise MediaError(f"{path} does not exist or is not a file")
 
 
-def _run(command: list[str]) -> str:
+def hide_urls(text: str) -> str:
+    """Stream URLs contain an access token, so they must not reach logs or error messages."""
+    return re.sub(r"https?://[^\s'\"]+?(?=:?(?:[\s'\"]|$))", "<url>", text)
+
+
+def _run(command: list[str], cwd: Path | None = None) -> str:
     try:
         proc = subprocess.run(
             command,
+            cwd=cwd,
             capture_output=True,
             stdin=subprocess.DEVNULL,
             text=True,
@@ -220,7 +251,7 @@ def _run(command: list[str]) -> str:
     except FileNotFoundError as exc:
         raise MediaError(f"{command[0]} is not on PATH; run `vodcut doctor`") from exc
     if proc.returncode != 0:
-        reason = _first_lines(proc.stderr) or f"exit code {proc.returncode}"
+        reason = hide_urls(_first_lines(proc.stderr)) or f"exit code {proc.returncode}"
         raise MediaError(f"{command[0]} failed: {reason}")
     return proc.stdout
 
@@ -276,3 +307,41 @@ def scene_frames(path: Path, fps: float, width: int = 160) -> list[tuple[float, 
 def remux(source: Path, target: Path) -> None:
     _require_file(source)
     _run(remux_command(source, target))
+
+
+def run_in(folder: Path, command: list[str]) -> None:
+    """Run an ffmpeg command with ``folder`` as its working directory."""
+    _run(command, cwd=folder)
+
+
+def decode_clip_audio(
+    path: Path, start_s: float, end_s: float, sample_rate: int = 16000
+) -> npt.NDArray[np.float32]:
+    """One stretch of the audio as mono samples in [-1, 1]. Meant for clips, not whole VODs."""
+    _require_file(path)
+    command = clip_audio_command(path, start_s, end_s, sample_rate)
+    try:
+        proc = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    except FileNotFoundError as exc:
+        raise MediaError("ffmpeg is not on PATH; run `vodcut doctor`") from exc
+    if proc.returncode != 0:
+        reason = _first_lines(proc.stderr.decode("utf-8", errors="replace"))
+        raise MediaError(f"ffmpeg failed while decoding clip audio: {reason}")
+    return np.frombuffer(proc.stdout, dtype="<i2").astype(np.float32) / 32768.0
+
+
+def probe_height(path: Path) -> int | None:
+    """Height in pixels. Unlike ``probe``, also works on an image, which has no duration."""
+    _require_file(path)
+    streams = json.loads(_run(duration_command(path))).get("streams") or []
+    return next((int(stream["height"]) for stream in streams if "height" in stream), None)
+
+
+def save_frame(path: Path, at_s: float, target: Path) -> None:
+    _require_file(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(f".partial-{target.name}")
+    _run(frame_command(path, at_s, partial))
+    if not partial.is_file():  # ffmpeg calls it a success when there was no frame to write
+        raise MediaError(f"{path} has no picture at {at_s:.2f}s")
+    partial.replace(target)

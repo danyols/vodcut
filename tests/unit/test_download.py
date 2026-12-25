@@ -14,6 +14,7 @@ from vodcut.ingest.download import (
     download_chat,
     download_video,
     parse_video_id,
+    stream_url,
     video_command,
     vod_lock,
     vod_paths,
@@ -177,3 +178,20 @@ def test_an_unavailable_data_folder_is_not_blamed_on_the_tool(tmp_path: Path) ->
     with pytest.raises(OSError) as caught:  # noqa: PT011 (which OSError depends on the platform)
         download_chat("123", blocker / "chat.json", run=FakeTool("{}"))
     assert "TwitchDownloaderCLI" not in str(caught.value)
+
+
+def test_stream_url_asks_for_the_best_quality_and_returns_one_url() -> None:
+    seen: list[str] = []
+
+    def fake(args: list[str]) -> str:
+        seen.extend(args)
+        return "https://x.example/a.m3u8\n"
+
+    assert stream_url("123", fake) == "https://x.example/a.m3u8"
+    assert seen[seen.index("--format") + 1] == "best"
+    assert "--get-url" in seen
+
+
+def test_stream_url_of_an_expired_vod_says_what_to_do() -> None:
+    with pytest.raises(DownloadError, match="without --hq"):
+        stream_url("123", lambda args: "")

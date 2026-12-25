@@ -464,3 +464,102 @@ VOD folder is locked during a download, because two at once can produce an overl
 
 **Tradeoff accepted.** A VOD with a segment that is permanently gone cannot be downloaded with
 `vodcut download`.
+
+---
+
+## D22. Two vertical layouts, and "full" when nothing is known about the facecam
+
+**Problem.** The plan assumed one facecam position per streamer. Frames from three real VODs
+showed otherwise: one VOD moved between gameplay with a facecam and a full-camera scene, and
+another showed no facecam in the frames checked. A fixed crop then shows a random piece of the
+picture.
+
+**Options.**
+1. One facecam box per streamer.
+2. Detect faces and choose the layout automatically.
+3. Two layouts, chosen by whether a facecam box is given; without one, keep the whole picture.
+
+**Chose.** Option 3. `split` puts the facecam above the gameplay. `full` puts the whole picture
+over a blurred copy of itself. Boxes are fractions of the frame, not pixels.
+
+**Why.** `full` never cuts out the thing the clip is about, so it is the safe default. Fractions
+let a box measured on a 480p download work at 1080p.
+
+**Tradeoff accepted.** The person has to say when `split` fits, and one `vodcut render` run uses
+one layout for all its clips. Face detection is the natural next step.
+
+---
+
+## D23. Captions: one short ASS file per clip, burned in from its own folder
+
+**Problem.** Words with timestamps have to appear on the video, in time, on Windows.
+
+**Options.** A subtitle track beside the video; `drawtext` once per caption; libass burn-in.
+
+**Chose.** libass burn-in of a generated ASS file. ffmpeg runs in the folder that holds the file
+and is given a bare file name.
+
+**Why.** Short-form players do not reliably show subtitle tracks. ASS separates style from text,
+and one filter handles any number of captions. A full Windows path inside a filter graph needs
+several levels of escaping; a bare name needs none. Spoken text is escaped so that braces cannot
+turn into styling commands.
+
+**Tradeoff accepted.** Burned-in text cannot be turned off or corrected without a new render.
+
+---
+
+## D24. Speech recognition proves the GPU works before relying on it
+
+**Problem.** A missing CUDA library does not show up when the model loads, only when it first
+runs, which would be in the middle of a job.
+
+**Options.** Trust that loading worked; or run something small first.
+
+**Chose.** After loading, transcribe one second of silence. If anything fails, log the reason and
+load the model on the CPU. The encoder is chosen the same way, with doctor's test encode. One
+model is shared by all clips of a run.
+
+**Why.** It is D4's rule (verify by doing) applied where the work happens, and D5's (fall back,
+loudly).
+
+**Tradeoff accepted.** A short check on every run. The `small` model is a guess at the balance of
+speed and accuracy, and has not been measured against larger ones.
+
+---
+
+## D25. Find clips in a small download, render them from the full-quality stream
+
+**Problem.** A 480p download is enough for scoring and 480p VODs are a few GB each, but clips
+rendered from it looked poor. The facecam was about 200 pixels wide, stretched to 1080.
+
+**Options.**
+1. Download every VOD in full quality.
+2. Download just the chosen stretches in full quality, then render those files.
+3. Give ffmpeg the address of the full-quality stream and let it seek there.
+
+**Chose.** Option 3, with `vodcut render --hq`.
+
+**Why.** Only the clip's own seconds are fetched, and there is no extra file to align or clean up.
+Alignment was measured at two times that are not on a segment boundary: the sound of the stream
+and of the 480p file matched exactly, so times found in one are valid in the other.
+
+**Tradeoff accepted.** It needs the VOD to still exist on Twitch, so it is an option and not the
+default. The address contains an access token, so URLs are removed from error messages. A lost
+connection could end a clip early, so each clip's length is checked before it is accepted.
+
+---
+
+## D26. Captions get a list of expected words
+
+**Problem.** The first real clip spelled "lowkey" as "Loki". The model does not expect slang.
+
+**Options.** A larger model; or a list of expected words (`hotwords`) for the small one.
+
+**Chose.** The list, in `[render] hotwords`, with a short default.
+
+**Why.** On the one clip where the error was heard, the list fixed it with the `small` model, and
+`large-v3-turbo` without the list still wrote "Loki". The large model also left out speech in a
+noisy clip that the small one caught.
+
+**Tradeoff accepted.** This was judged by eye on three clips, not measured. The list also changed
+other words, not always for the better. A real comparison needs hand-written transcripts.
