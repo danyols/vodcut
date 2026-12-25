@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from vodcut.eval.helix import Video
+from vodcut.eval.helix import Progress, Video
 from vodcut.eval.snapshot import (
     Snapshot,
     latest_snapshot_path,
@@ -32,7 +32,9 @@ class FakeHelix:
     def get_video(self, video_id: str) -> Video:
         return Video(video_id, "777", CREATED, 3600)
 
-    def get_clips(self, broadcaster_id: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+    def get_clips(
+        self, broadcaster_id: str, start: datetime, end: datetime, *, on_progress: Progress | None = None
+    ) -> list[dict[str, Any]]:
         self.window = (broadcaster_id, start, end)
         return RAW
 

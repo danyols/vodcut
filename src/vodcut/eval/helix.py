@@ -16,6 +16,7 @@ against a fake, with no network and no credentials.
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from collections.abc import Callable
@@ -44,6 +45,9 @@ class Response:
 
 # (method, url, params, headers) -> Response
 Transport = Callable[[str, str, dict[str, Any], dict[str, str]], Response]
+
+# (slices done, slices in total, clips found so far)
+Progress = Callable[[int, int, int], None]
 
 
 @dataclass(frozen=True)
@@ -188,6 +192,7 @@ class HelixClient:
         end: datetime,
         slice_hours: float = 24.0,
         result_cap: int = RESULT_CAP,
+        on_progress: Progress | None = None,
     ) -> list[dict[str, Any]]:
         """Every clip of a broadcaster created in [start, end), as raw Helix objects.
 
@@ -197,10 +202,13 @@ class HelixClient:
         """
         clips: dict[str, dict[str, Any]] = {}
         step = timedelta(hours=slice_hours)
-        cursor = start
-        while cursor < end:
-            self._collect(broadcaster_id, cursor, min(cursor + step, end), result_cap, clips)
-            cursor += step
+        total = math.ceil((end - start) / step)
+        report = on_progress or (lambda done, total, found: None)
+        report(0, total, 0)
+        for index in range(total):
+            since = start + index * step
+            self._collect(broadcaster_id, since, min(since + step, end), result_cap, clips)
+            report(index + 1, total, len(clips))
         return list(clips.values())
 
     def _collect(

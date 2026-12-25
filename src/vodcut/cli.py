@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -15,7 +16,7 @@ from vodcut import __version__, doctor
 from vodcut.config import load_scoring_config
 from vodcut.eval.ground_truth import merge_moments, usable_clips
 from vodcut.eval.harness import MIN_USABLE_CLIPS
-from vodcut.eval.helix import HelixClient, HelixError
+from vodcut.eval.helix import HelixClient, HelixError, Progress
 from vodcut.eval.report import (
     append_to_eval_md,
     check_eval_md,
@@ -115,6 +116,9 @@ def score_command(
 DATA_DIR_OPTION = typer.Option(Path("data"), "--data-dir", help="Where VODs, snapshots and runs are kept.")
 
 
+OLD_VOD_DAYS = 60  # snapshot warns past this: one or more requests per day of age
+
+
 class Split(StrEnum):
     dev = "dev"
     test = "test"
@@ -164,6 +168,28 @@ def _helix_from_env() -> HelixClient:
     return HelixClient(client_id, client_secret)
 
 
+def snapshot_progress(video_id: str, interactive: bool) -> Progress:
+    """Progress on stderr, plus a warning up front if the sweep will be a long one.
+
+    Clips are fetched one day at a time from the VOD's start until now, so the time taken
+    depends on the VOD's age, not its length. ``interactive``: stderr is a terminal, where
+    one line can be rewritten in place.
+    """
+
+    def show(done: int, total: int, clips: int) -> None:
+        if done == 0 and total > OLD_VOD_DAYS:
+            typer.echo(
+                f"warning: VOD {video_id} is {total} days old. Its clips are fetched one day at a time, "
+                "so this can take a long time. Press Ctrl+C to stop and check the VOD number.",
+                err=True,
+            )
+        if interactive:
+            line = f"\rVOD {video_id}: day {done} of {total}, {clips} clips found"
+            typer.echo(line, err=True, nl=done == total)
+
+    return show
+
+
 @app.command("snapshot")
 def snapshot_command(
     vods: list[str] = typer.Argument(..., help="Twitch VOD IDs or URLs."),
@@ -175,7 +201,9 @@ def snapshot_command(
         helix = _helix_from_env()
         for video_id in video_ids:
             with stage("snapshot"):
-                snapshot = take_snapshot(helix, video_id, datetime.now(UTC))
+                snapshot = take_snapshot(
+                    helix, video_id, datetime.now(UTC), snapshot_progress(video_id, sys.stderr.isatty())
+                )
             path = write_snapshot(snapshot, data_dir / "helix")
             clips, dropped = usable_clips(snapshot.clips, video_id)
             summary = {

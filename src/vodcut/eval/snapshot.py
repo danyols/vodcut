@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from vodcut.eval.helix import Video
+from vodcut.eval.helix import Progress, Video
 
 
 class ClipSource(Protocol):
@@ -25,7 +25,9 @@ class ClipSource(Protocol):
 
     def get_video(self, video_id: str) -> Video: ...
 
-    def get_clips(self, broadcaster_id: str, start: datetime, end: datetime) -> list[dict[str, Any]]: ...
+    def get_clips(
+        self, broadcaster_id: str, start: datetime, end: datetime, *, on_progress: Progress | None = None
+    ) -> list[dict[str, Any]]: ...
 
 
 class Snapshot(BaseModel):
@@ -36,7 +38,9 @@ class Snapshot(BaseModel):
     clips: list[dict[str, Any]]  # raw Helix objects, for every VOD of the broadcaster
 
 
-def take_snapshot(helix: ClipSource, video_id: str, now: datetime) -> Snapshot:
+def take_snapshot(
+    helix: ClipSource, video_id: str, now: datetime, on_progress: Progress | None = None
+) -> Snapshot:
     """Fetch every clip its broadcaster's viewers created from the VOD's start until now.
 
     The API truncates both bounds to the minute, so the end is rounded up to the next one.
@@ -44,7 +48,8 @@ def take_snapshot(helix: ClipSource, video_id: str, now: datetime) -> Snapshot:
     video = helix.get_video(video_id)
     start = video.created_at.replace(second=0, microsecond=0)
     end = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
-    return Snapshot(fetched_at=now, video=video, clips=helix.get_clips(video.broadcaster_id, start, end))
+    clips = helix.get_clips(video.broadcaster_id, start, end, on_progress=on_progress)
+    return Snapshot(fetched_at=now, video=video, clips=clips)
 
 
 def write_snapshot(snapshot: Snapshot, helix_dir: Path) -> Path:

@@ -6,7 +6,7 @@ Status: **approved 2026-11-16**. Working through milestones in order.
 |---|---|---|
 | M0 | `doctor`, repo scaffold, test setup | **done** 2026-11-16 (reviewed; ffmpeg + NVENC checks still to be confirmed on this machine once ffmpeg is installed) |
 | M1 | Offline scoring on local file + chat JSON | **done** 2026-11-16 (reviewed, findings fixed) |
-| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client (fake transport only; **not yet run against the real Twitch API**), harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (fake Helix only), `vodcut eval` (on the fixture). Still to do: chat-lag sweep, subagent review. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
+| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client, harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (run by Dan against the real API 2026-12-24), `vodcut eval` (on the fixture). Still to do: chat-lag sweep, subagent review. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
 | M3 | Render: NVENC, captions, 9:16 | not started |
 | M4 | Job queue + API | not started |
 | M5 | Benchmarks | not started |

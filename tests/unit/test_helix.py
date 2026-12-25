@@ -259,6 +259,19 @@ def test_window_is_sliced_so_no_query_spans_more_than_the_slice() -> None:
     assert ("2026-11-01T12:00:00Z", "2026-11-02T12:00:00Z") in spans
 
 
+def test_progress_is_reported_before_the_first_slice_and_after_each_one() -> None:
+    """Before the first request, so a caller can say how long the sweep is going to be."""
+    fake = FakeTwitch()
+    fake.add_clips(5, created=T0 + timedelta(hours=1))
+    seen: list[tuple[int, int, int]] = []
+
+    def progress(done: int, total: int, clips: int) -> None:
+        seen.append((done, total, clips))
+
+    client(fake).get_clips("777", T0, T0 + timedelta(days=2, hours=1), on_progress=progress)
+    assert seen == [(0, 3, 0), (1, 3, 5), (2, 3, 5), (3, 3, 5)]
+
+
 def test_a_slice_that_hits_the_result_cap_is_split_in_half() -> None:
     """One query returns ~1,000 results at most, so a full slice may be hiding clips."""
     fake = FakeTwitch()

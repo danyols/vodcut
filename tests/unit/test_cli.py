@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from vodcut import __version__, cli, doctor
 from vodcut.doctor import CheckResult, Status
-from vodcut.eval.helix import Video
+from vodcut.eval.helix import Progress, Video
 
 runner = CliRunner()
 
@@ -131,7 +131,9 @@ def test_snapshot_saves_the_file_and_reports_eligibility(
         def get_video(self, video_id: str) -> Video:
             return Video(video_id, "7", datetime(2026, 11, 1, tzinfo=UTC), 3600)
 
-        def get_clips(self, broadcaster_id: str, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        def get_clips(
+            self, broadcaster_id: str, start: datetime, end: datetime, *, on_progress: Progress | None = None
+        ) -> list[dict[str, Any]]:
             return [{"id": "a", "video_id": "111", "vod_offset": 5, "duration": 30.0}]
 
     monkeypatch.setattr(cli, "_helix_from_env", FakeHelix)
@@ -140,6 +142,29 @@ def test_snapshot_saves_the_file_and_reports_eligibility(
     summary = json.loads(result.output)
     assert (summary["usable_clips"], summary["moments"], summary["eligible"]) == (1, 1, False)
     assert Path(summary["snapshot"]).is_file()
+
+
+def test_snapshot_warns_about_an_old_vod_before_the_long_sweep(capsys: pytest.CaptureFixture[str]) -> None:
+    progress = cli.snapshot_progress("111", interactive=False)
+    progress(0, cli.OLD_VOD_DAYS + 1, 0)
+    warning = capsys.readouterr().err
+    assert "VOD 111 is 61 days old" in warning
+    assert "Ctrl+C" in warning
+    progress(1, cli.OLD_VOD_DAYS + 1, 5)
+    assert capsys.readouterr().err == ""  # no progress line when output goes to a file
+
+
+def test_snapshot_shows_progress_on_one_line_in_a_terminal(capsys: pytest.CaptureFixture[str]) -> None:
+    progress = cli.snapshot_progress("111", interactive=True)
+    progress(0, 2, 0)
+    progress(1, 2, 40)
+    progress(2, 2, 90)
+    shown = capsys.readouterr()
+    assert shown.out == ""  # stdout carries only the JSON
+    assert "old" not in shown.err
+    assert "day 1 of 2, 40 clips" in shown.err
+    assert shown.err.count("\n") == 1
+    assert shown.err.endswith("\n")
 
 
 def test_eval_requires_a_split_and_checks_inputs_first() -> None:
