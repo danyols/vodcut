@@ -139,3 +139,16 @@ def test_parse_scene_output_empty() -> None:
 def test_missing_file_is_reported_before_ffmpeg_is_run(tmp_path: Path) -> None:
     with pytest.raises(MediaError, match="does not exist"):
         media.probe_duration(tmp_path / "nope.mp4")
+
+
+def test_dark_frac_counts_frames_that_are_almost_all_dark() -> None:
+    frames = np.full((4, 10, 10), 200, dtype=np.uint8)
+    frames[0] = 5  # all dark
+    frames[1] = 5
+    frames[1, 0, :3] = 255  # 3% lit, like a chat overlay on a black picture: still dark
+    frames[2, :8] = 5  # 20% lit: a dim picture, not a black one
+    assert media.dark_frac(frames) == 0.5
+
+
+def test_dark_frac_of_no_frames_is_dark() -> None:
+    assert media.dark_frac(np.zeros((0, 10, 10), dtype=np.uint8)) == 1.0

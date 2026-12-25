@@ -12,6 +12,7 @@ import numpy as np
 import numpy.typing as npt
 
 from vodcut.config import RenderConfig
+from vodcut.core import Window
 from vodcut.ingest import media
 from vodcut.render.captions import Word, ass_document, group_words
 from vodcut.render.layout import Box, render_command
@@ -88,6 +89,27 @@ def parse_box(text: str) -> tuple[float, ...]:
     if len(numbers) != 4:
         raise ValueError(f"facecam needs four numbers (left,top,width,height), got {text!r}")
     return numbers
+
+
+def add_names(hotwords: str, names: str) -> str:
+    """Names the captions should expect, added to the configured words."""
+    return ", ".join(part for part in (hotwords.strip(), names.strip()) if part)
+
+
+def pick_visible(
+    windows: Sequence[Window], dark_of: Callable[[Window], float], count: int, max_dark_frac: float
+) -> tuple[list[Window], list[Window]]:
+    """The best ``count`` windows that have a picture to show, and the dark ones passed over.
+
+    ``dark_of`` decodes video, so it is only called until enough windows are found.
+    """
+    kept: list[Window] = []
+    skipped: list[Window] = []
+    for window in windows:
+        if len(kept) >= count:
+            break
+        (skipped if dark_of(window) > max_dark_frac else kept).append(window)
+    return kept, skipped
 
 
 def vod_id_of(video: Path) -> str:

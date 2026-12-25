@@ -26,6 +26,9 @@ from vodcut.core import FloatArray
 from vodcut.scorers.audio_rms import rms_dbfs
 
 BYTES_PER_SAMPLE = 2  # 16-bit mono
+SAMPLE_W, SAMPLE_H = 64, 36  # size of the tiny gray frames used to spot a dark picture
+DARK_LEVEL = 32  # gray level (0-255) below which a pixel looks black
+DARK_AREA = 0.95  # share of dark pixels that makes a frame dark; the rest may be a chat overlay
 
 
 class MediaError(RuntimeError):
@@ -109,6 +112,16 @@ def frame_command(path: Path, at_s: float, target: Path) -> list[str]:
     ]  # fmt: skip
 
 
+def gray_command(path: Path, start_s: float, end_s: float, fps: float = 2.0) -> list[str]:
+    """One stretch of the picture as tiny raw gray frames on stdout."""
+    return [
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-ss", f"{start_s:.3f}", "-t", f"{end_s - start_s:.3f}", "-i", str(path),
+        "-an", "-vf", f"fps={fps:g},scale={SAMPLE_W}:{SAMPLE_H}:out_range=full,format=gray",
+        "-f", "rawvideo", "-",
+    ]  # fmt: skip
+
+
 def scene_command(path: Path, fps: float, width: int) -> list[str]:
     """Print a scene-change score for each sampled frame.
 
@@ -131,6 +144,14 @@ def scene_command(path: Path, fps: float, width: int) -> list[str]:
 
 
 # --- parsers --------------------------------------------------------------------------
+
+
+def dark_frac(frames: npt.NDArray[np.uint8]) -> float:
+    """Share of the frames (count, height, width) that are almost entirely dark."""
+    if len(frames) == 0:
+        return 1.0  # no picture at all
+    dark_area = (frames < DARK_LEVEL).mean(axis=(1, 2))
+    return float((dark_area >= DARK_AREA).mean())
 
 
 def parse_duration(ffprobe_json: str) -> float:
@@ -314,20 +335,32 @@ def run_in(folder: Path, command: list[str]) -> None:
     _run(command, cwd=folder)
 
 
-def decode_clip_audio(
-    path: Path, start_s: float, end_s: float, sample_rate: int = 16000
-) -> npt.NDArray[np.float32]:
-    """One stretch of the audio as mono samples in [-1, 1]. Meant for clips, not whole VODs."""
-    _require_file(path)
-    command = clip_audio_command(path, start_s, end_s, sample_rate)
+def _run_bytes(command: list[str], doing: str) -> bytes:
     try:
         proc = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, check=False)
     except FileNotFoundError as exc:
         raise MediaError("ffmpeg is not on PATH; run `vodcut doctor`") from exc
     if proc.returncode != 0:
         reason = _first_lines(proc.stderr.decode("utf-8", errors="replace"))
-        raise MediaError(f"ffmpeg failed while decoding clip audio: {reason}")
-    return np.frombuffer(proc.stdout, dtype="<i2").astype(np.float32) / 32768.0
+        raise MediaError(f"ffmpeg failed while {doing}: {reason}")
+    return proc.stdout
+
+
+def clip_dark_frac(path: Path, start_s: float, end_s: float) -> float:
+    """How much of a clip has a dark picture, from 0 to 1."""
+    _require_file(path)
+    raw = _run_bytes(gray_command(path, start_s, end_s), "checking a clip's picture")
+    return dark_frac(np.frombuffer(raw, dtype=np.uint8).reshape(-1, SAMPLE_H, SAMPLE_W))
+
+
+def decode_clip_audio(
+    path: Path, start_s: float, end_s: float, sample_rate: int = 16000
+) -> npt.NDArray[np.float32]:
+    """One stretch of the audio as mono samples in [-1, 1]. Meant for clips, not whole VODs."""
+    _require_file(path)
+    command = clip_audio_command(path, start_s, end_s, sample_rate)
+    raw = _run_bytes(command, "decoding clip audio")
+    return np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
 
 
 def probe_height(path: Path) -> int | None:

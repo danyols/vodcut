@@ -15,6 +15,7 @@ from dotenv import find_dotenv, load_dotenv
 
 from vodcut import __version__, doctor
 from vodcut.config import RenderConfig, ScoringConfig, load_render_config, load_scoring_config
+from vodcut.core import Window
 from vodcut.eval.ground_truth import merge_moments, usable_clips
 from vodcut.eval.harness import MIN_USABLE_CLIPS
 from vodcut.eval.helix import HelixClient, HelixError, Progress
@@ -52,14 +53,16 @@ from vodcut.ingest.download import (
     vod_paths,
 )
 from vodcut.ingest.media import MediaError
-from vodcut.pipeline import check_weights, score_vod
+from vodcut.pipeline import check_weights, clips_for_duration, score_vod
 from vodcut.render.asr import AsrError, load_transcriber
 from vodcut.render.render import (
+    add_names,
     choose_encoder,
     clip_name,
     parse_box,
     parse_span,
     parse_time,
+    pick_visible,
     render_clip,
     vod_id_of,
 )
@@ -368,6 +371,9 @@ def render_command_(
     hq: bool = typer.Option(
         False, "--hq", help="Take the picture from Twitch in full quality, only for the clips rendered."
     ),
+    names: str = typer.Option(
+        "", "--names", help='Names to spell right in the captions, e.g. "Marlon, Jason".'
+    ),
     captions: bool = typer.Option(True, "--captions/--no-captions", help="Burn in captions."),
     encoder: str | None = typer.Option(None, "--encoder", help="auto, h264_nvenc or libx264."),
     config: Path | None = typer.Option(None, "--config", help="TOML file with [scoring] and [render]."),
@@ -375,6 +381,7 @@ def render_command_(
     """Find a video's best clips and render them as captioned vertical videos."""
     timings: list[StageTiming] = []
     clips: list[dict[str, object]] = []
+    skipped: list[Window] = []
     try:
         cfg = load_render_config(config)
         changes: dict[str, object] = {}
@@ -400,16 +407,28 @@ def render_command_(
             raise ValueError(f"{', '.join(late)} ends after the video does ({duration_s:.0f}s)")
         if not spans:
             messages = load_chat(chat) if chat is not None else None
-            result = score_vod(video, messages, load_scoring_config(config), top_k=top_k)
+            scoring = load_scoring_config(config)
+            count = top_k if top_k is not None else clips_for_duration(duration_s, scoring.clips_per_hour)
+            # Twice as many as wanted, so that dark ones can be replaced by the next best.
+            result = score_vod(video, messages, scoring, top_k=2 * count)
             timings += result.timings
-            spans = [(window.start_s, window.end_s) for window in result.windows]
+            with stage("check_picture", sink=timings):
+                windows, skipped = pick_visible(
+                    result.windows,
+                    lambda w: media.clip_dark_frac(video, w.start_s, w.end_s),
+                    count,
+                    cfg.max_dark_frac,
+                )
+            for window in skipped:
+                typer.echo(f"skipping {window.start_s:.0f}s: the picture is mostly dark", err=True)
+            spans = [(window.start_s, window.end_s) for window in windows]
 
         folder = out if out is not None else video.parent / "clips"
         chosen = choose_encoder(cfg.encoder)
         transcribe = None
         if captions and spans:
             with stage("load_asr", sink=timings):
-                transcribe = load_transcriber(cfg.whisper_model, cfg.language, cfg.hotwords)
+                transcribe = load_transcriber(cfg.whisper_model, cfg.language, add_names(cfg.hotwords, names))
         for rank, (start_s, end_s) in enumerate(spans, start=1):
             typer.echo(f"rendering clip {rank} of {len(spans)}", err=True)
             target = folder / clip_name(rank, start_s)
@@ -421,6 +440,7 @@ def render_command_(
     payload = {
         "encoder": chosen,
         "clips": clips,
+        "skipped_dark": [{"start_s": w.start_s, "end_s": w.end_s} for w in skipped],
         "timings": [{"stage": t.name, "seconds": round(t.seconds, 4)} for t in timings],
     }
     typer.echo(json.dumps(payload, indent=2))

@@ -94,6 +94,9 @@ class RenderConfig(BaseModel):
         description="Words the captions should expect, such as slang, emotes and names. "
         "Without this, 'lowkey' came out as 'Loki'.",
     )
+    max_dark_frac: float = Field(
+        0.5, ge=0, le=1, description="A clip whose picture is dark for more than this share is skipped."
+    )
     max_words: int = Field(4, ge=1, description="Words per caption.")
     max_chars: int = Field(22, ge=1, description="Characters per caption.")
     max_gap_s: float = Field(0.8, ge=0, description="A longer pause than this ends a caption.")

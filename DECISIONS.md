@@ -583,3 +583,22 @@ reacting to a basket within about 5 s.
 
 **Tradeoff accepted.** Three dev VODs is a small sample, and the sweep ran with the temporary
 chat-rate scorer and NMS. Repeat it when those are replaced. 0 s would have scored about the same.
+
+---
+
+## D28. Clips with a dark picture are skipped when rendering, not when scoring
+
+**Problem.** Dan judged five real clips. One was useless: the lights were off in the room, so it
+was loud and chat was busy, but there was almost nothing to see.
+
+**Options.** A darkness signal in the fusion; a filter on the ranked clips before rendering.
+
+**Chose.** The filter. A clip that is dark for more than half its length is passed over and the
+next best takes its place (`[render] max_dark_frac`). Asking for a time with `--at` is never filtered.
+
+**Why.** Viewers do clip dark moments, so a signal would work against the ground truth. "Did
+something happen" and "can it be posted" are different questions, and only the second is about the
+picture. It is also cheap: only the top few candidates are decoded, at 2 tiny frames per second.
+
+**Tradeoff accepted.** The eval does not see this filter, so its numbers describe the ranking and
+not the rendered set. The limit was checked on five clips only.

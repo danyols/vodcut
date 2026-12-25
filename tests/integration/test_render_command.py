@@ -171,3 +171,41 @@ def test_an_encoder_that_fails_on_the_real_clip_is_replaced_by_libx264(
     render_clip(fixture_video, 1.0, 2.0, target, RenderConfig(), "h264_nvenc", None)
     assert media.probe(target).height == 1920
     assert "libx264" in caplog.text
+
+
+def test_a_dark_clip_is_skipped_unless_asked_for_by_time(
+    fixture_video: Path, fixture_chat: Path, tmp_path: Path
+) -> None:
+    """Black out the picture over the planted highlight; the sound still makes it the top clip."""
+    black = "drawbox=0:0:iw:ih:black:fill:enable='between(t,10,25)'"
+    video = make(tmp_path, "video.mp4", "-i", str(fixture_video), "-vf", black, "-c:a", "copy")
+    assert media.clip_dark_frac(video, 14.0, 20.0) == 1.0
+    assert media.clip_dark_frac(video, 0.0, 6.0) == 0.0
+    config = Path(__file__).parent.parent / "fixtures" / "fixture.toml"
+    common = ["render", str(video), "--no-captions", "--encoder", "libx264", "--config", str(config)]
+    auto = CliRunner().invoke(cli.app, [*common, "--chat", str(fixture_chat), "--top-k", "1"])
+    assert auto.exit_code == 0, auto.output
+    payload = json.loads(auto.stdout)
+    assert any(s["start_s"] < 18 < 20 < s["end_s"] for s in payload["skipped_dark"])
+    assert "dark" in auto.stderr
+    for clip in payload["clips"]:
+        assert media.clip_dark_frac(video, clip["start_s"], clip["end_s"]) <= 0.5
+    by_time = CliRunner().invoke(cli.app, [*common, "--at", "14-20"])
+    assert len(json.loads(by_time.stdout)["clips"]) == 1
+
+
+def test_names_reach_speech_recognition(
+    fixture_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    def load(name: str, language: str | None, hotwords: str) -> Any:
+        seen.append(hotwords)
+        return lambda audio: [Word(0, 1, "hi")]
+
+    monkeypatch.setattr(cli, "load_transcriber", load)
+    args = ["render", str(fixture_video), "--at", "1-3", "--encoder", "libx264", "--out", str(tmp_path)]
+    result = CliRunner().invoke(cli.app, [*args, "--names", "Marlon"])
+    assert result.exit_code == 0, result.output
+    assert seen[0].endswith(", Marlon")
+    assert "lowkey" in seen[0]

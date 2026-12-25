@@ -12,10 +12,20 @@ from typer.testing import CliRunner
 
 from vodcut import cli
 from vodcut.config import RenderConfig, load_render_config
+from vodcut.core import Window
 from vodcut.ingest import media
 from vodcut.render.asr import AsrError, Transcriber, load_transcriber
 from vodcut.render.captions import Word
-from vodcut.render.render import choose_encoder, clip_name, parse_box, parse_span, vod_id_of, words_in_clip
+from vodcut.render.render import (
+    add_names,
+    choose_encoder,
+    clip_name,
+    parse_box,
+    parse_span,
+    pick_visible,
+    vod_id_of,
+    words_in_clip,
+)
 
 
 class FakeModel:
@@ -171,3 +181,29 @@ def test_frame_command_draws_a_ruler_in_tenths() -> None:
     args = media.frame_command(Path("v.mp4"), 90.0, Path("f.png"))
     assert args.index("-ss") < args.index("-i")
     assert "drawgrid=w=iw/10:h=ih/10" in args[args.index("-vf") + 1]
+
+
+def test_dark_clips_are_replaced_by_the_next_best() -> None:
+    windows = [Window(0, 30, 5.0), Window(100, 130, 4.0), Window(200, 230, 3.0), Window(300, 330, 2.0)]
+    dark = {0: 0.0, 100: 0.7, 200: 0.5, 300: 0.0}
+    looked_at: list[float] = []
+
+    def dark_of(window: Window) -> float:
+        looked_at.append(window.start_s)
+        return dark[int(window.start_s)]
+
+    kept, skipped = pick_visible(windows, dark_of, count=2, max_dark_frac=0.5)
+    assert kept == [windows[0], windows[2]]  # exactly the limit is still allowed
+    assert skipped == [windows[1]]
+    assert looked_at == [0, 100, 200]  # stops once it has enough
+
+
+def test_when_too_many_are_dark_fewer_clips_come_back() -> None:
+    windows = [Window(0, 30, 5.0), Window(100, 130, 4.0)]
+    assert pick_visible(windows, lambda w: 1.0, count=2, max_dark_frac=0.5) == ([], windows)
+
+
+def test_names_are_added_to_the_expected_words() -> None:
+    assert add_names("lowkey, bro", "Marlon, Jason") == "lowkey, bro, Marlon, Jason"
+    assert add_names("", "Marlon") == "Marlon"
+    assert add_names("lowkey", " ") == "lowkey"
