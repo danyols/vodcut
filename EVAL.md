@@ -228,4 +228,46 @@ Each cell is precision@k / recall.
 | 40 s | 0.47 / 0.08 | 0.71 / 0.09 | 0.10 / 0.08 | 0.43 / 0.09 |
 | random | 0.48 / 0.07 | 0.55 / 0.09 | 0.06 / 0.05 | 0.36 / 0.07 |
 
+### chat lag 25 s -> 5 s (2026-12-25T08:05:58Z)
+
+Commit `7d2d716`, config `1ef4bbec7667`, dev VODs.
+- VOD 2962608313: ground truth `20261225T063745Z.json` (sha256 `b33318339bca`), 480p video
+- VOD 2967957756: ground truth `20261225T064143Z.json` (sha256 `209e4b913bbd`), 480p video
+- VOD 2964885773: ground truth `20261225T072833Z.json` (sha256 `a216fdf91b88`), 480p video
+
+**Produced with temporary implementations of: chat_rate scorer, nms.** Re-run and record before/after when they are replaced.
+
+**VOD 2962608313**: 3.37 h, 326 usable clips in 113 moments, k = 17, 30 s windows. Moments cover 47% of the VOD; the longest is 209 s. Dropped: 1660 other_video, 1 no_video.
+
+| Method | precision@k | recall | clips returned | note |
+|---|---|---|---|---|
+| fusion | 0.76 | 0.11 | 17 | |
+| audio_rms only | 0.94 | 0.12 | 17 | |
+| chat_rate only | 0.76 | 0.11 | 17 | |
+| keyword_burst only | 0.76 | 0.11 | 17 | |
+| scene_change only | 0.59 | 0.08 | 17 | |
+| random | 0.48 [0.24, 0.71] | 0.07 [0.04, 0.11] | 17 | mean and 95% range over 1000 trials, seed 0 |
+
+**VOD 2967957756**: 5.42 h, 446 usable clips in 163 moments, k = 28, 30 s windows. Moments cover 54% of the VOD; the longest is 452 s. Dropped: 21 other_video.
+
+| Method | precision@k | recall | clips returned | note |
+|---|---|---|---|---|
+| fusion | 0.75 | 0.10 | 28 | |
+| audio_rms only | 0.57 | 0.10 | 28 | |
+| chat_rate only | 0.79 | 0.12 | 28 | |
+| keyword_burst only | 0.79 | 0.11 | 28 | |
+| scene_change only | 0.64 | 0.10 | 28 | |
+| random | 0.55 [0.39, 0.71] | 0.09 [0.06, 0.12] | 28 | mean and 95% range over 1000 trials, seed 0 |
+
+**VOD 2964885773**: 6.13 h, 39 usable clips in 36 moments, k = 31, 30 s windows. Moments cover 6% of the VOD; the longest is 62 s. Dropped: 115 other_video.
+
+| Method | precision@k | recall | clips returned | note |
+|---|---|---|---|---|
+| fusion | 0.42 | 0.33 | 31 | |
+| audio_rms only | 0.26 | 0.17 | 31 | |
+| chat_rate only | 0.35 | 0.31 | 31 | |
+| keyword_burst only | 0.45 | 0.39 | 31 | |
+| scene_change only | 0.06 | 0.06 | 31 | |
+| random | 0.06 [0.00, 0.16] | 0.05 [0.00, 0.14] | 31 | mean and 95% range over 1000 trials, seed 0 |
+
 <!-- END GENERATED RESULTS -->
