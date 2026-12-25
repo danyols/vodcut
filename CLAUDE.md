@@ -65,7 +65,8 @@ data/        gitignored: VODs, chat logs, Helix snapshots, outputs, raw eval/ben
   and ffmpeg version recorded.
 - Keep PLAN.md status current: update the milestone table when a milestone starts or finishes.
 - Every major technical choice gets an entry in DECISIONS.md (problem, options, choice, why,
-  tradeoff accepted). Keep LEARNING.md and INTERVIEW.md in step with the code.
+  tradeoff accepted). Keep LEARNING.md and INTERVIEW.md in step with the code;
+  they are Dan's private notes: gitignored, never committed.
 - No real stream footage, chat logs, or API keys in the repo. Real data lives in `data/`;
   secrets live in `.env` (`.env.example` is committed).
 - Do not implement the `student` tasks (see PLAN.md). They are reserved for Dan. Keep their

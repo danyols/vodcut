@@ -19,8 +19,9 @@
   .hint { color: var(--soft); font-size: 14px; }
   input[type=text], input[type=number] { width: 100%; margin-top: 4px; padding: 10px 12px; font: inherit; color: inherit;
     background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%; }
   .row { display: grid; grid-template-columns: 140px 1fr; gap: 16px; margin-top: 16px; }
-  .checks { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 16px 0; }
+  .checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; margin: 16px 0; }
   .checks label { font-weight: 400; }
   button, .button { display: inline-block; font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 6px; cursor: pointer;
     border: 1px solid var(--line); background: none; color: inherit; text-decoration: none; }
@@ -51,7 +52,13 @@
     </div>
     <div class="checks">
       <label><input type="checkbox" id="hq" checked> Best picture quality</label>
-      <label><input type="checkbox" id="captions" checked> Captions</label>
+      <label>Captions
+        <select id="captions">
+          <option value="plain">Plain: white text</option>
+          <option value="highlight">Highlight: the spoken word turns yellow</option>
+          <option value="big">Big: one or two words, in capitals</option>
+          <option value="">None</option>
+        </select></label>
     </div>
     <button class="main" id="go">Make clips</button>
     <p id="problem" class="bad" role="alert" hidden></p>
@@ -139,7 +146,7 @@ $("form").onsubmit = async event => {
   $("go").disabled = true;
   try {
     await send("/jobs", { vod: $("vod").value, top_k: Number($("count").value), names: $("names").value,
-                          hq: $("hq").checked, captions: $("captions").checked });
+                          hq: $("hq").checked, captions: $("captions").value !== "", caption_style: $("captions").value || null });
     $("vod").value = "";
   } catch (error) { problem(error.message); }
   $("go").disabled = false;

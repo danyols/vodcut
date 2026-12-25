@@ -349,6 +349,7 @@ def bench_command(
     """Time each stage on a piece of a VOD; record the run and append it to BENCHMARKS.md."""
     try:
         check_eval_md(bench_md)
+        keep_models_in(data_dir)
         scoring, rendering = load_scoring_config(config), load_render_config(config)
         start_s, vod = parse_time(start), vod_id_of(video)
         if start_s + minutes * 60 > media.probe_duration(video):
@@ -433,6 +434,12 @@ def sweep_lag_command(
     typer.echo(f"run record: {path}", err=True)
 
 
+def keep_models_in(data_dir: Path) -> None:
+    """Download speech models (1.6 GB) to the data folder, unless the user has chosen another place."""
+    if "HF_HOME" not in os.environ:
+        os.environ.setdefault("HF_HUB_CACHE", str(data_dir.resolve() / "models"))
+
+
 @app.command("render")
 def render_command_(
     video: Path = typer.Argument(..., help="Local video file, e.g. data/vods/<id>/video.mp4."),
@@ -452,6 +459,7 @@ def render_command_(
         "", "--names", help='More names to spell right, e.g. "Marlon, Jason". See `vodcut names`.'
     ),
     captions: bool = typer.Option(True, "--captions/--no-captions", help="Burn in captions."),
+    caption_style: str | None = typer.Option(None, "--caption-style", help="plain, highlight or big."),
     encoder: str | None = typer.Option(None, "--encoder", help="auto, h264_nvenc or libx264."),
     config: Path | None = typer.Option(None, "--config", help="TOML file with [scoring] and [render]."),
 ) -> None:
@@ -466,6 +474,8 @@ def render_command_(
             changes["facecam"] = parse_box(facecam)
         if encoder is not None:
             changes["encoder"] = encoder
+        if caption_style is not None:
+            changes["caption_style"] = caption_style
         cfg = RenderConfig(**{**cfg.model_dump(), **changes})
         spans = [parse_span(text) for text in at]
         info = media.probe(video)
@@ -496,6 +506,8 @@ def render_command_(
         if captions and spans:
             with stage("load_asr", sink=timings):
                 data_dir = data_dir_of(video)
+                if data_dir is not None:
+                    keep_models_in(data_dir)
                 chat_log = chat if chat is not None else video.with_name("chat.json")
                 saved = saved_names(data_dir, load_streamer(chat_log)) if data_dir is not None else []
                 hotwords = add_names(cfg.hotwords, ", ".join(merge_names(saved, split_names(names))))
@@ -608,6 +620,7 @@ def app_command(
             raise typer.Exit(1)
     try:
         stages = Stages(data_dir, load_scoring_config(config), load_render_config(config), 480)
+        keep_models_in(data_dir)
         with vod_lock(data_dir / "jobs"):  # two of them would do the same jobs
             jobs = LocalJobs(data_dir, stages.run_all)
             typer.echo(f"vodcut is at {url}\nVODs and clips are kept in {data_dir.resolve()}")
@@ -655,6 +668,7 @@ def worker_command(
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
+    keep_models_in(data_dir)
     try:
         stages = Stages(data_dir, load_scoring_config(config), load_render_config(config), max_height)
     except (ValueError, OSError) as exc:

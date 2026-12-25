@@ -35,6 +35,26 @@ def _plain(word: Word) -> str:
     return "".join(c for c in word.text.casefold() if c.isalnum())
 
 
+def join_pieces(words: Sequence[Word]) -> list[Word]:
+    """Put back together what the model cut up, such as "Sub" + "-Athon" or "5" + "\'7".
+
+    The model starts a word with a space. Without one, a piece that begins with a sign belongs
+    to the word before it. Letters are left alone: some languages have no spaces at all.
+    Dashes and music notes standing alone are not words.
+    """
+    joined: list[Word] = []
+    for word in words:
+        text = word.text
+        if not text.strip(" -\u2013\u2014\u2026.\u266a"):
+            continue
+        if joined and not text[0].isspace() and not text[0].isalnum():
+            before = joined[-1]
+            joined[-1] = Word(before.start_s, max(before.end_s, word.end_s), before.text + text)
+        else:
+            joined.append(word)
+    return joined
+
+
 def has_long_gap(words: Sequence[Word]) -> bool:
     return any(b.start_s - a.end_s > LONG_GAP_S for a, b in pairwise(words))
 
@@ -105,11 +125,13 @@ class Transcriber:
             vad_filter=vad_filter,
             hotwords=self._hotwords,
         )
-        return [
-            Word(float(w.start), float(w.end), str(w.word))
-            for segment in segments
-            for w in segment.words or []
-        ]
+        return join_pieces(
+            [
+                Word(float(w.start), float(w.end), str(w.word))
+                for segment in segments
+                for w in segment.words or []
+            ]
+        )
 
     def check(self) -> None:
         """Run once on silence. Without the VAD filter, or silence would never reach the model."""

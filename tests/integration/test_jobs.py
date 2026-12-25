@@ -324,3 +324,15 @@ def test_a_missing_tool_is_not_blamed_on_the_vod(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(stages_module, "download_chat", missing)
     with pytest.raises(ToolMissingError, match=r"^TwitchDownloaderCLI is not on PATH$"):
         make_stages(tmp_path).select(cpu_job(), [])
+
+
+def test_a_job_can_choose_its_caption_style(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    styles: list[str] = []
+    monkeypatch.setattr(stages_module, "render_clip", lambda *args: styles.append(args[4].caption_style))
+    for style in ("big", None):
+        job = cpu_job()
+        job.request = job.request.model_copy(update={"caption_style": style, "top_k": 1})
+        stages = make_stages(data_dir)
+        stages.select(job, [])
+        stages.make_clips(job, [])
+    assert styles == ["big", "plain"]

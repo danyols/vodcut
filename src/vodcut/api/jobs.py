@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from vodcut.config import RenderConfig
+from vodcut.config import CaptionStyle, RenderConfig
 from vodcut.ingest.download import parse_video_id
 
 
@@ -34,6 +34,7 @@ class JobRequest(BaseModel):
     top_k: int | None = Field(None, ge=1, le=100, description="How many clips. Default: by VOD length.")
     hq: bool = Field(False, description="Take the picture from Twitch in full quality.")
     captions: bool = True
+    caption_style: CaptionStyle | None = Field(None, description="Default: as configured.")
     names: str = Field("", max_length=500, description="Names to spell right in the captions.")
     facecam: tuple[float, float, float, float] | None = None
 

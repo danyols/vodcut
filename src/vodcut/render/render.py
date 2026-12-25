@@ -14,7 +14,8 @@ import numpy.typing as npt
 from vodcut.config import RenderConfig
 from vodcut.core import Window
 from vodcut.ingest import media
-from vodcut.render.captions import Word, ass_document, group_words
+from vodcut.ingest.pieces import fetch_stretch
+from vodcut.render.captions import Word, ass_document, group_words, words_at_once
 from vodcut.render.layout import Box, render_command
 from vodcut.timing import StageTiming, stage
 
@@ -155,25 +156,36 @@ def render_clip(
 ) -> None:
     """Render ``[start_s, end_s)`` to ``target``. ``transcribe=None`` means no captions.
 
-    ``picture_url`` is the same VOD in full quality. The picture and sound of the clip then
-    come from there; speech recognition still reads the local file, whose sound is the same.
+    ``picture_url`` is the same VOD in full quality. The clip is then made from there, and
+    ``video`` is not used. Speech recognition always hears the same file that is rendered, so
+    the captions cannot be out of step with the clip.
 
     Work happens in a temporary folder beside the target, so the final name only ever
     holds a finished clip.
     """
     facecam = Box(*cfg.facecam) if cfg.facecam is not None else None
-    source: Path | str = picture_url if picture_url is not None else video.resolve()
+    source = video.resolve()
+    length_s = end_s - start_s
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".render-") as name:
         folder = Path(name).resolve()
+        if picture_url is not None:
+            with stage("fetch_picture", sink=timings, job_id=job_id):
+                source, start_s = fetch_stretch(picture_url, start_s, end_s, folder)
+                end_s = start_s + length_s
         captions = []
         if transcribe is not None:
             with stage("asr", sink=timings, job_id=job_id):
-                words = transcribe(media.decode_clip_audio(video, start_s, end_s))
+                words = transcribe(media.decode_clip_audio(source, start_s, end_s))
             captions = group_words(
-                words_in_clip(words, end_s - start_s), cfg.max_words, cfg.max_chars, cfg.max_gap_s
+                words_in_clip(words, length_s),
+                words_at_once(cfg.caption_style, cfg.max_words),
+                cfg.max_chars,
+                cfg.max_gap_s,
             )
-            (folder / CAPTIONS_FILE).write_text(ass_document(captions), encoding="utf-8", newline="\n")
+            (folder / CAPTIONS_FILE).write_text(
+                ass_document(captions, cfg.caption_style), encoding="utf-8", newline="\n"
+            )
         burned = CAPTIONS_FILE if captions else None
         partial = folder / "clip.mp4"
 
@@ -184,9 +196,8 @@ def render_clip(
             _encode(folder, partial, command, encoder)
         # ffmpeg can succeed and still write no picture, or stop early on a lost connection.
         info = media.probe(partial)
-        if not info.has_video or info.duration_s < end_s - start_s - MAX_SHORTFALL_S:
+        if not info.has_video or info.duration_s < length_s - MAX_SHORTFALL_S:
             raise media.MediaError(
-                f"the clip at {start_s:.1f}s came out incomplete "
-                f"({info.duration_s:.1f}s of {end_s - start_s:.1f}s)"
+                f"{target.name} came out incomplete ({info.duration_s:.1f}s of {length_s:.1f}s)"
             )
         partial.replace(target)

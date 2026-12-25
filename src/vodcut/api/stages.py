@@ -189,6 +189,8 @@ class Stages:
         cfg = self.render
         if request.facecam is not None:
             cfg = cfg.model_copy(update={"facecam": request.facecam})
+        if request.caption_style is not None:
+            cfg = cfg.model_copy(update={"caption_style": request.caption_style})
         url = None
         if request.hq:
             with stage("stream_url", sink=timings, job_id=job.id):

@@ -16,8 +16,6 @@ from vodcut.render.captions import HEIGHT, WIDTH
 CAM_HEIGHT = 608  # 16:9 at full width, which is the usual facecam shape
 GAME_HEIGHT = HEIGHT - CAM_HEIGHT
 
-NETWORK_TIMEOUT_US = "30000000"  # give up on a silent connection instead of waiting for ever
-
 ENCODERS: dict[str, list[str]] = {
     "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "23", "-b:v", "0"],
     "libx264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"],
@@ -76,7 +74,7 @@ def video_filter(facecam: Box | None, captions: str | None) -> str:
 
 
 def render_command(
-    source: Path | str,
+    source: Path,
     target: Path,
     start_s: float,
     end_s: float,
@@ -88,7 +86,6 @@ def render_command(
 
     ``-ss`` before ``-i`` seeks by keyframe and then decodes up to the exact time, so it is
     both fast and accurate. It also resets time to 0, which is what the captions expect.
-    ``source`` may be the URL of a stream: ffmpeg then fetches only the part it needs.
     """
     if end_s <= start_s:
         raise ValueError(f"empty clip: [{start_s}, {end_s})")
@@ -96,7 +93,6 @@ def render_command(
         raise ValueError(f"unknown encoder {encoder!r}; expected one of {sorted(ENCODERS)}")
     return [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-        *(["-rw_timeout", NETWORK_TIMEOUT_US] if isinstance(source, str) else []),
         "-ss", f"{start_s:.3f}", "-t", f"{end_s - start_s:.3f}", "-i", str(source),
         "-filter_complex", video_filter(facecam, captions),
         "-map", "[out]", "-map", "0:a:0?",

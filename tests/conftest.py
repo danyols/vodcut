@@ -20,3 +20,4 @@ def _own_settings_do_not_reach_the_tests(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(cli, "find_dotenv", find)
     monkeypatch.delenv("VODCUT_DATA_DIR", raising=False)
+    monkeypatch.setenv("HF_HUB_CACHE", "set-so-that-no-command-changes-it")

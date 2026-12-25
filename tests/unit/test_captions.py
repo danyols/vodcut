@@ -6,7 +6,7 @@ from itertools import pairwise
 
 import pytest
 
-from vodcut.render.captions import Caption, Word, ass_document, ass_text, ass_time, group_words
+from vodcut.render.captions import Caption, Word, ass_document, ass_text, ass_time, group_words, words_at_once
 
 
 def words(*items: tuple[float, float, str]) -> list[Word]:
@@ -76,3 +76,41 @@ def test_words_with_no_or_backward_times_still_get_readable_captions() -> None:
     assert [c.text for c in captions] == ["a", "b", "c"]
     assert all(c.end_s - c.start_s >= 0.19 for c in captions)
     assert all(x.end_s <= y.start_s for x, y in pairwise(captions))
+
+
+def test_a_sentence_end_starts_a_new_caption() -> None:
+    spoken = words((0, 0.2, "an"), (0.2, 0.4, "assist."), (0.4, 0.6, "Ladies"), (0.6, 0.8, "and"))
+    assert [c.text for c in group_words(spoken, 4, 99, 1)] == ["an assist.", "Ladies and"]
+
+
+def events(text: str) -> list[tuple[str, str, str, str]]:
+    fields = [line.split(",", 9) for line in text.splitlines() if line.startswith("Dialogue")]
+    return [(f[1], f[2], f[3], f[9]) for f in fields]
+
+
+def test_highlight_shows_the_whole_line_with_the_spoken_word_in_yellow() -> None:
+    captions = group_words(words((1, 1.5, "get"), (1.6, 2.0, "the"), (2.0, 2.4, "ball")), 4, 99, 1)
+    yellow, white = r"{\c&H00E1FF&}", r"{\c&HFFFFFF&}"
+    assert events(ass_document(captions, "highlight")) == [
+        ("0:00:01.00", "0:00:01.60", "Default", f"{yellow}get{white} the ball"),
+        ("0:00:01.60", "0:00:02.00", "Default", f"get {yellow}the{white} ball"),
+        ("0:00:02.00", "0:00:02.40", "Default", f"get the {yellow}ball{white}"),
+    ]
+
+
+def test_highlight_never_overlaps_or_goes_backwards_when_word_times_do() -> None:
+    spoken = words((1.0, 1.0, "a"), (0.5, 3.0, "b"), (0.9, 1.1, "c"))
+    shown = events(ass_document(group_words(spoken, 4, 99, 1), "highlight"))
+    assert shown
+    assert all(start < end for start, end, _, _ in shown)
+    assert all(x[1] == y[0] for x, y in pairwise(shown))
+
+
+def test_big_shows_at_most_two_words_in_capitals() -> None:
+    assert [words_at_once(style, 4) for style in ("plain", "highlight", "big")] == [4, 4, 2]
+    assert words_at_once("big", 1) == 1
+    captions = [Caption(0, 1, "get the"), Caption(1, 2, "extraordinarily")]
+    assert events(ass_document(captions, "big")) == [
+        ("0:00:00.00", "0:00:01.00", "Big", "GET THE"),
+        ("0:00:01.00", "0:00:02.00", "Big", r"{\fs92}EXTRAORDINARILY"),
+    ]

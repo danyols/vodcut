@@ -80,6 +80,9 @@ class ScoringConfig(BaseModel):
         return self._bins(self.window_s)
 
 
+CaptionStyle = Literal["plain", "highlight", "big"]
+
+
 class RenderConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
@@ -89,7 +92,10 @@ class RenderConfig(BaseModel):
         "Set: facecam above gameplay. Not set: the whole picture over a blurred background.",
     )
     encoder: Literal["auto", "h264_nvenc", "libx264"] = "auto"
-    whisper_model: str = Field("small", description="faster-whisper model used for the captions.")
+    whisper_model: str = Field(
+        "large-v3-turbo",
+        description="faster-whisper model used for the captions. 'small' is faster on a CPU.",
+    )
     language: str | None = Field(None, description="Spoken language, e.g. 'en'. Not set: detected per clip.")
     hotwords: str = Field(
         "lowkey, highkey, bro, chat, no cap, bruh, gonna, W, L",
@@ -98,6 +104,11 @@ class RenderConfig(BaseModel):
     )
     max_dark_frac: float = Field(
         0.5, ge=0, le=1, description="A clip whose picture is dark for more than this share is skipped."
+    )
+    caption_style: CaptionStyle = Field(
+        "plain",
+        description="plain: white text. highlight: the word being said is yellow. "
+        "big: one or two large words at a time, in capitals.",
     )
     max_words: int = Field(4, ge=1, description="Words per caption.")
     max_chars: int = Field(22, ge=1, description="Characters per caption.")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,7 +15,7 @@ from vodcut import cli
 from vodcut.config import RenderConfig, load_render_config
 from vodcut.core import Window
 from vodcut.ingest import media
-from vodcut.render.asr import AsrError, Transcriber, load_transcriber, move_early_words
+from vodcut.render.asr import AsrError, Transcriber, join_pieces, load_transcriber, move_early_words
 from vodcut.render.captions import Word
 from vodcut.render.render import (
     add_names,
@@ -274,3 +275,42 @@ def test_a_second_pass_is_only_made_for_clips_with_a_long_pause() -> None:
     calls.clear()
     assert Transcriber(lambda d: Model(1.5), "cpu", None, "")(audio)[0].start_s == 1.0
     assert calls == [True]
+
+
+def test_words_the_model_cut_up_are_put_back_together() -> None:
+    pieces = [
+        Word(0, 1, " Sub"),
+        Word(1, 2, "-Athon"),
+        Word(2, 3, " 5"),
+        Word(3, 4, "'7\","),
+        Word(4, 5, " hi"),
+    ]
+    assert join_pieces(pieces) == [Word(0, 2, " Sub-Athon"), Word(2, 4, " 5'7\","), Word(4, 5, " hi")]
+
+
+def test_a_lone_dash_is_not_a_word_but_other_signs_are() -> None:
+    pieces = [Word(0, 1, " the"), Word(1, 2, " -"), Word(1, 2, "-"), Word(2, 3, " \u266a"), Word(3, 4, " &")]
+    assert [w.text for w in join_pieces(pieces)] == [" the", " &"]
+
+
+def test_languages_without_spaces_keep_their_words_apart() -> None:
+    pieces = [Word(0, 1, "\u4eca\u65e5"), Word(1, 2, "\u306f"), Word(2, 3, "\u3002")]
+    assert [w.text for w in join_pieces(pieces)] == ["\u4eca\u65e5", "\u306f\u3002"]
+
+
+def test_the_speech_model_is_kept_with_the_other_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HF_HUB_CACHE", "chosen-by-the-user")
+    cli.keep_models_in(tmp_path)
+    assert os.environ["HF_HUB_CACHE"] == "chosen-by-the-user"
+    monkeypatch.delenv("HF_HUB_CACHE")
+    monkeypatch.delenv("HF_HOME", raising=False)
+    cli.keep_models_in(tmp_path)
+    assert os.environ["HF_HUB_CACHE"] == str(tmp_path.resolve() / "models")
+
+
+def test_an_unknown_caption_style_is_refused(tmp_path: Path) -> None:
+    result = CliRunner().invoke(cli.app, ["render", str(tmp_path / "x.mp4"), "--caption-style", "comic"])
+    assert result.exit_code == 1
+    assert "caption_style" in result.output

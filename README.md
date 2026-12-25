@@ -31,14 +31,13 @@ uv run vodcut render data/vods/<id>/video.mp4 --chat data/vods/<id>/chat.json --
 
 These clips are in `data/vods/<id>/clips`. `--hq` takes the picture from Twitch in full quality, only
 for the seconds that are needed. `vodcut names <streamer> "Name, Name"` teaches the captions how to
-spell the names a streamer uses.
+spell the names a streamer uses. `--caption-style highlight` (or `big`) changes how the captions look.
 
 ## Read more
 
 - [EVAL.md](EVAL.md): how good the clips are, how that is measured, and what the numbers cannot say
 - [BENCHMARKS.md](BENCHMARKS.md): how long each stage takes
 - [DECISIONS.md](DECISIONS.md): every major choice, with the options that were rejected
-- [LEARNING.md](LEARNING.md): how the parts work
 
 Work in progress: the final evaluation on held-out VODs has not been run, and two components
 (non-max suppression and the chat scorer) are still simple placeholders. EVAL.md marks every result

@@ -87,7 +87,7 @@ def test_a_gpu_case_that_really_used_the_cpu_is_an_error(
     monkeypatch.setattr(cases_module, "scene_on_gpu_command", lambda *args: script)
     cases = make_cases(fixture_video, [], tmp_path, ScoringConfig(), RenderConfig())
     errors = {(c.stage, c.variant): measure(c, warm=0).error or "" for c in cases if c.variant in GPU_NAMES}
-    assert "fell back to the cpu" in errors["captions (small)", "GPU"]
+    assert "fell back to the cpu" in errors[f"captions ({RenderConfig().whisper_model})", "GPU"]
     assert "falling back to software" in errors["scene detection", "NVDEC"]
     speech_on_cpu = next(c for c in cases if c.variant == "CPU" and "captions" in c.stage)
     assert "no speech" in (measure(speech_on_cpu, warm=0).error or "")

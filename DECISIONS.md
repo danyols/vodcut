@@ -725,3 +725,45 @@ after a restart. The stages were already safe to repeat, so resuming came for fr
 
 **Tradeoff accepted.** Two ways to run jobs to keep working. One job at a time, and a failed job waits
 for a click on "Try again" instead of being retried by itself.
+
+---
+
+## D35. Full-quality clips are made from downloaded pieces, not by seeking in the stream
+
+**Problem.** In one clip the captions were about 10 s ahead of the speech. The captions were made from
+the downloaded file and the clip from Twitch's stream, and the two were different moments. Twitch
+serves a VOD in pieces of about 10 s. In 4 of the 13 places checked, ffmpeg started the stream one
+whole piece too early.
+
+**Options.** Take the sound for the captions from the stream too; correct the time by comparing the
+sound of both; download the pieces that are needed and cut from those.
+
+**Chose.** The last. The pieces are joined into a small local file with a clock that starts at 0, and
+both the speech recognition and the clip use that file.
+
+**Why.** The first option would give matching captions on the wrong moment. Cutting from a local file
+is the path that already worked. With one source for both, captions and clip cannot drift apart.
+Checked against the full download, both clips tried were within 0.02 s.
+
+**Tradeoff accepted.** The playlist is read by vodcut itself, and a form it does not know is refused.
+Up to two pieces more than needed are downloaded per clip.
+
+---
+
+## D36. A larger speech model, and three caption styles
+
+**Problem.** The "small" model wrote "Jason The -" for "Jason the Ween" and cut words in half
+("Sub" / "-Athon II"). One look for the captions does not suit every clip.
+
+**Options.** For the words: small, medium or large-v3-turbo. For the look: free choice of font, size
+and colour, or a few fixed styles.
+
+**Chose.** large-v3-turbo, and three styles: plain, highlight (the spoken word is yellow) and big (one
+or two words in capitals). Pieces of a word are joined again, and a sentence end starts a new caption.
+
+**Why.** On the two clips that showed the problem, the larger model got the words right that the small
+one missed. The full name also had to be on the streamer's list of names. Three styles that are known
+to be readable are easier to choose from than settings.
+
+**Tradeoff accepted.** Judged on two clips, not measured on a labelled set. The model is a 1.6 GB
+download, kept in the data folder, and is slower, above all without a GPU (BENCHMARKS.md).
