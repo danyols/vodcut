@@ -37,6 +37,10 @@ class DownloadError(RuntimeError):
     """A download did not produce a usable file. The message says why."""
 
 
+class VodBusyError(DownloadError):
+    """Another process is downloading this VOD."""
+
+
 @dataclass(frozen=True)
 class VodPaths:
     video: Path
@@ -148,7 +152,7 @@ def vod_lock(folder: Path) -> Iterator[None]:
         try:
             _lock_file(handle.fileno())
         except OSError as exc:
-            raise DownloadError(f"another download is already using {folder}") from exc
+            raise VodBusyError(f"another download is already using {folder}") from exc
         yield  # closing the file releases the lock
 
 

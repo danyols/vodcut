@@ -6,9 +6,9 @@ Status: **approved 2026-11-16**. Working through milestones in order.
 |---|---|---|
 | M0 | `doctor`, repo scaffold, test setup | **done** 2026-11-16 (reviewed; ffmpeg + NVENC checks still to be confirmed on this machine once ffmpeg is installed) |
 | M1 | Offline scoring on local file + chat JSON | **done** 2026-11-16 (reviewed, findings fixed) |
-| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client, harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (run by Dan against the real API 2026-12-24), `vodcut eval` (on the fixture). `vodcut sweep-lag`. First eval and the lag sweep recorded on the dev VODs; chat lag set to 5 s. Still to do: the held-out test VODs, once the settings are final and the student tasks are in. Reviewed by two subagents 2026-12-24, findings fixed. **EVAL.md has no results**: real ones need Twitch credentials and VOD IDs from Dan. |
+| M2 | Eval harness against Helix clips | in progress. Done and tested: matching rule, moments, metrics, random baseline, Helix client, harness with ablations, report generator, EVAL.md rules, `vodcut download` (checked 2026-12-24 on a real 148 s public VOD, video and chat), `vodcut snapshot` (run by Dan against the real API 2026-12-24), `vodcut eval` (on the fixture). `vodcut sweep-lag`. First eval and the lag sweep recorded on the dev VODs; chat lag set to 5 s. Still to do: the held-out test VODs, once the settings are final and the student tasks are in. Reviewed by two subagents 2026-12-24, findings fixed. |
 | M3 | Render: NVENC, captions, 9:16 | **done** 2026-12-24. Tested: both layouts, captions, ASR with CPU fallback, encoder choice, `vodcut render` (with `--hq` for full-quality picture), `vodcut frame`. Real 20 s clip rendered with NVENC and GPU ASR 2026-12-24; Dan confirmed the captions are in step. Reviewed by a subagent, findings fixed. |
-| M4 | Job queue + API | not started |
+| M4 | Job queue + API | **done** 2026-12-25. Tested: queue, dead-worker recovery (a real process killed), resume, API. Real run on Redis 7.0.15 and a real VOD on the desktop PC: a job sent over HTTP, the GPU worker killed after its first clip, and another worker finishing it. Reviewed by a subagent, findings fixed. Not tested: Redis in Docker (not installed on that PC) and Ctrl+C from a real Windows console. |
 | M5 | Benchmarks | not started |
 | Stretch | Search-first mode (transcript + OCR) | after M5 only |
 
@@ -154,8 +154,8 @@ we own the failure-handling code, so it gets thorough tests (using `fakeredis`).
 "Parallel workers" cannot mean N copies of everything. Two lanes:
 
 - **CPU lane**, N workers: download, chat parsing, audio/scene scoring, fusion.
-- **GPU lane**, guarded by Redis-backed semaphores: 1 ASR at a time (the model holds VRAM),
-  a small cap on concurrent NVENC sessions.
+- **GPU lane**, one worker at a time, guarded by a lock in Redis (changed in M4 from two
+  semaphores, DECISIONS.md D30: the loaded model holds VRAM between jobs).
 
 Stages are idempotent and write to `data/jobs/<id>/<stage>/`, so a retried job resumes from
 the last finished stage instead of re-downloading a multi-GB VOD.
@@ -286,8 +286,10 @@ Work that does not depend on these continues while they are pending.
   `vodcut download` fixes such files (DECISIONS.md D18); files from elsewhere are not checked.
 - Every eval run decodes each VOD again. A cache was considered and not built: 480p VODs
   decode fast enough that a run over the dev VODs takes minutes.
-- `timing.stage` log lines are emitted but the CLI does not configure logging, so they are not
-  shown. To be decided with the job system (M4).
+- `timing.stage` log lines are shown by `vodcut worker` only; other commands print timings as JSON.
+- If the reply to `POST /jobs` is lost on the way back, sending it again makes a second job.
+- Job records and their clips are never deleted automatically.
+- Names for captions (`--names`) must be given for every VOD; nothing is remembered per streamer.
 - If yt-dlp is interrupted during its final container fix-up, a re-run skips that step.
 - `vodcut render`: if one clip of a run fails, the run stops. Clips already finished stay on disk
   but are not listed. A variable-frame-rate source can lose some frames, though not sync.

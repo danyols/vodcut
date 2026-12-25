@@ -27,6 +27,9 @@ uv run python tests/fixtures/make_fixture.py   # regenerate the synthetic fixtur
 uv run ruff check . ; uv run ruff format .
 uv run mypy src
 docker compose up -d redis      # Redis for the job system
+uv run vodcut serve             # web API on http://127.0.0.1:8000/docs
+uv run vodcut worker cpu        # one terminal each: a job needs a cpu and a gpu worker
+uv run vodcut worker gpu
 ```
 
 ## Layout

@@ -144,6 +144,7 @@ def render_clip(
     transcribe: Callable[[npt.NDArray[np.float32]], list[Word]] | None,
     timings: list[StageTiming] | None = None,
     picture_url: str | None = None,
+    job_id: str | None = None,
 ) -> None:
     """Render ``[start_s, end_s)`` to ``target``. ``transcribe=None`` means no captions.
 
@@ -160,7 +161,7 @@ def render_clip(
         folder = Path(name).resolve()
         captions = []
         if transcribe is not None:
-            with stage("asr", sink=timings):
+            with stage("asr", sink=timings, job_id=job_id):
                 words = transcribe(media.decode_clip_audio(video, start_s, end_s))
             captions = group_words(
                 words_in_clip(words, end_s - start_s), cfg.max_words, cfg.max_chars, cfg.max_gap_s
@@ -172,7 +173,7 @@ def render_clip(
         def command(with_encoder: str) -> list[str]:
             return render_command(source, partial, start_s, end_s, facecam, burned, with_encoder)
 
-        with stage("encode", sink=timings):
+        with stage("encode", sink=timings, job_id=job_id):
             _encode(folder, partial, command, encoder)
         # ffmpeg can succeed and still write no picture, or stop early on a lost connection.
         info = media.probe(partial)

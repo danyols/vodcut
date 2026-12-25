@@ -602,3 +602,45 @@ picture. It is also cheap: only the top few candidates are decoded, at 2 tiny fr
 
 **Tradeoff accepted.** The eval does not see this filter, so its numbers describe the ranking and
 not the rendered set. The limit was checked on five clips only.
+
+---
+
+## D29. The job queue: ownership is a list entry, checked in the same transaction
+
+**Problem.** A job takes minutes to hours. Workers get killed, PCs go to sleep, Redis restarts. No
+job may be lost, and a worker that comes back late must not overwrite its replacement's result.
+
+**Options.** A queue library (RQ needs `fork`, Celery does not support Windows, `arq` hides the part
+worth understanding); Lua scripts inside Redis; plain commands with `WATCH` / `MULTI`.
+
+**Chose.** A small hand-written queue. `BLMOVE` takes a job off the queue and puts it on the worker's
+own list in one step. A heartbeat key expires if the worker dies, and any other worker then puts its
+jobs back. Every report first checks, in the same `WATCH` transaction, that the job is still on the
+reporting worker's list.
+
+**Why.** The list entry already says who owns the job, so no separate token is needed. `WATCH`
+retries when something changed in between; there is almost no contention here, so that is cheap, and
+the logic stays in typed Python where it can be tested.
+
+**Tradeoff accepted.** Delivery is at-least-once: a job can run twice. So each stage writes to a
+temporary name, renames when complete, and skips what already exists. Failed jobs wait 10 s, then
+20 s, and are given up after three attempts. Errors about the input itself are not retried.
+
+---
+
+## D30. The GPU belongs to a worker, not to a job
+
+**Problem.** PLAN.md 3.6 asked for separate limits on speech recognition and on NVENC sessions.
+
+**Options.** Two semaphores, taken around each step; one lock held for the length of a job; one lock
+held for as long as the worker lives.
+
+**Chose.** The last. A second GPU worker waits and takes over if the first one goes away.
+
+**Why.** What fills the 8 GB is the loaded speech model, and it stays loaded between jobs to save
+the loading time. A lock released between jobs would let two workers each keep a model in memory.
+
+**Tradeoff accepted.** Speech recognition for one clip never overlaps with encoding another, which
+might be faster. M5 can measure whether that is worth having. The lock expires after 30 s without a
+heartbeat. If the PC sleeps longer than that in the middle of a job, a second worker can take over
+while the first finishes its job, and both use the GPU until then. The first one's report is refused.

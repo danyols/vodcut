@@ -42,6 +42,10 @@ class Transcriber:
         self._hotwords = hotwords or None
         self._model = make(device)
 
+    def expect(self, hotwords: str) -> None:
+        """Change the expected words, without loading the model again."""
+        self._hotwords = hotwords or None
+
     def _run(self, audio: npt.NDArray[np.float32]) -> list[Word]:
         # vad_filter drops stretches without speech, where whisper tends to invent words.
         segments, _info = self._model.transcribe(

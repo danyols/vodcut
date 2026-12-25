@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import sys
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
+import redis
 import typer
 from dotenv import find_dotenv, load_dotenv
 
 from vodcut import __version__, doctor
+from vodcut.api.jobs import Lane
+from vodcut.api.queue import JobQueue
 from vodcut.config import RenderConfig, ScoringConfig, load_render_config, load_scoring_config
 from vodcut.core import Window
 from vodcut.eval.ground_truth import merge_moments, usable_clips
@@ -53,7 +57,7 @@ from vodcut.ingest.download import (
     vod_paths,
 )
 from vodcut.ingest.media import MediaError
-from vodcut.pipeline import check_weights, clips_for_duration, score_vod
+from vodcut.pipeline import check_weights, score_vod
 from vodcut.render.asr import AsrError, load_transcriber
 from vodcut.render.render import (
     add_names,
@@ -62,10 +66,10 @@ from vodcut.render.render import (
     parse_box,
     parse_span,
     parse_time,
-    pick_visible,
     render_clip,
     vod_id_of,
 )
+from vodcut.render.select import choose_windows
 from vodcut.scorers.registry import DEFAULT_SCORERS
 from vodcut.timing import StageTiming, stage
 
@@ -408,17 +412,7 @@ def render_command_(
         if not spans:
             messages = load_chat(chat) if chat is not None else None
             scoring = load_scoring_config(config)
-            count = top_k if top_k is not None else clips_for_duration(duration_s, scoring.clips_per_hour)
-            # Twice as many as wanted, so that dark ones can be replaced by the next best.
-            result = score_vod(video, messages, scoring, top_k=2 * count)
-            timings += result.timings
-            with stage("check_picture", sink=timings):
-                windows, skipped = pick_visible(
-                    result.windows,
-                    lambda w: media.clip_dark_frac(video, w.start_s, w.end_s),
-                    count,
-                    cfg.max_dark_frac,
-                )
+            windows, skipped = choose_windows(video, messages, scoring, cfg, top_k, timings)
             for window in skipped:
                 typer.echo(f"skipping {window.start_s:.0f}s: the picture is mostly dark", err=True)
             spans = [(window.start_s, window.end_s) for window in windows]
@@ -463,3 +457,74 @@ def frame_command_(
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc
     typer.echo(str(out))
+
+
+REDIS_OPTION = typer.Option(
+    DEFAULT_REDIS_URL,
+    "--redis-url",
+    envvar="REDIS_URL",
+    show_envvar=False,
+    show_default=False,
+    help=f"Redis for the job queue. Defaults to {DEFAULT_REDIS_URL}.",
+)
+
+
+# Without a limit, a Redis that accepts the connection but never answers would hang the program
+# silently. Must be longer than a worker's wait for a job (worker.CLAIM_WAIT_S).
+REDIS_TIMEOUT_S = 10.0
+
+
+def _job_queue(redis_url: str) -> JobQueue:
+    """Connect, and find out now rather than at the first job if Redis is not there."""
+    client = redis.Redis.from_url(
+        redis_url, decode_responses=True, socket_connect_timeout=2, socket_timeout=REDIS_TIMEOUT_S
+    )
+    try:
+        client.ping()
+    except redis.RedisError as exc:
+        typer.echo(f"error: Redis is not reachable ({exc}). Start it: docker compose up -d redis", err=True)
+        raise typer.Exit(1) from exc
+    return JobQueue(client)
+
+
+@app.command("serve")
+def serve_command(
+    port: int = typer.Option(8000, "--port", min=1, max=65535),
+    data_dir: Path = DATA_DIR_OPTION,
+    redis_url: str = REDIS_OPTION,
+) -> None:
+    """Run the web API, on this PC only. The jobs themselves need workers: `vodcut worker`."""
+    import uvicorn
+
+    from vodcut.api.app import create_app
+
+    queue = _job_queue(redis_url)
+    typer.echo(f"try it in a browser: http://127.0.0.1:{port}/docs", err=True)
+    uvicorn.run(create_app(queue, data_dir), host="127.0.0.1", port=port)
+
+
+@app.command("worker")
+def worker_command(
+    lane: Lane = typer.Argument(..., help="cpu: download and score. gpu: captions and encoding."),
+    data_dir: Path = DATA_DIR_OPTION,
+    config: Path | None = typer.Option(None, "--config", help="TOML file with [scoring] and [render]."),
+    max_height: int | None = typer.Option(
+        480, "--max-height", min=1, help="Resolution to download. Use hq in the job for sharp clips."
+    ),
+    redis_url: str = REDIS_OPTION,
+) -> None:
+    """Do jobs from the queue until stopped with Ctrl+C. A job needs one worker of each kind."""
+    from vodcut.api.stages import Stages
+    from vodcut.api.worker import Worker
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("faster_whisper").setLevel(logging.WARNING)
+    try:
+        stages = Stages(data_dir, load_scoring_config(config), load_render_config(config), max_height)
+    except (ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    try:
+        Worker(_job_queue(redis_url), lane, stages.run).run()
+    except KeyboardInterrupt:
+        typer.echo("stopped", err=True)
