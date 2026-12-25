@@ -26,6 +26,7 @@ uv run vodcut score tests/fixtures/fixture.mp4 --chat tests/fixtures/chat.json -
 uv run python tests/fixtures/make_fixture.py   # regenerate the synthetic fixture (rarely needed)
 uv run ruff check . ; uv run ruff format .
 uv run mypy src
+uv run vodcut names jasontheween "Lacy, CORE"   # names the captions should spell right
 docker compose up -d redis      # Redis for the job system
 uv run vodcut serve             # web API on http://127.0.0.1:8000/docs
 uv run vodcut worker cpu        # one terminal each: a job needs a cpu and a gpu worker

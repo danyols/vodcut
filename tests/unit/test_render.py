@@ -14,7 +14,7 @@ from vodcut import cli
 from vodcut.config import RenderConfig, load_render_config
 from vodcut.core import Window
 from vodcut.ingest import media
-from vodcut.render.asr import AsrError, Transcriber, load_transcriber
+from vodcut.render.asr import AsrError, Transcriber, load_transcriber, move_early_words
 from vodcut.render.captions import Word
 from vodcut.render.render import (
     add_names,
@@ -207,3 +207,56 @@ def test_names_are_added_to_the_expected_words() -> None:
     assert add_names("lowkey, bro", "Marlon, Jason") == "lowkey, bro, Marlon, Jason"
     assert add_names("", "Marlon") == "Marlon"
     assert add_names("lowkey", " ") == "lowkey"
+
+
+def timed(*words: tuple[float, float, str]) -> list[Word]:
+    return [Word(*word) for word in words]
+
+
+def test_a_word_placed_on_noise_before_a_pause_is_moved() -> None:
+    """Times from a real clip: "Next" was shown at 2.5 s and said at 6.0 s."""
+    words = timed((2.51, 4.15, " Next,"), (7.69, 7.97, " at"), (7.97, 8.45, " center,"))
+    uncut = timed((5.96, 6.72, " Next"), (7.68, 7.98, " at"), (7.98, 8.46, " center"))
+    assert move_early_words(words, uncut) == [Word(5.96, 6.72, " Next,"), *words[1:]]
+
+
+def test_all_the_words_before_the_pause_that_belong_after_it_are_moved() -> None:
+    words = timed((0.5, 0.8, "right"), (0.8, 1.0, "so"), (1.0, 1.2, "you"), (4.0, 4.3, "know"))
+    uncut = timed((0.5, 0.8, "right"), (3.4, 3.6, "so"), (3.6, 4.0, "you"), (4.0, 4.3, "know"))
+    assert [w.start_s for w in move_early_words(words, uncut)] == [0.5, 3.4, 3.6, 4.0]
+
+
+def test_words_away_from_a_pause_keep_their_times() -> None:
+    words = timed((0.0, 0.3, "a"), (0.3, 0.6, "b"), (5.0, 5.3, "c"), (5.3, 5.6, "d"))
+    uncut = timed((0.0, 0.3, "a"), (0.4, 0.6, "b"), (5.0, 5.3, "c"), (6.3, 6.6, "d"))
+    assert move_early_words(words, uncut) == words
+
+
+def test_other_words_heard_without_cutting_are_ignored() -> None:
+    words = timed((1.0, 1.4, "hello"), (6.0, 6.4, "there"))
+    assert move_early_words(words, timed((3.0, 3.5, "invented"), (6.0, 6.4, "there"))) == words
+    assert move_early_words(words, []) == words
+    assert move_early_words([], timed((1, 2, "x"))) == []
+
+
+def test_a_second_pass_is_only_made_for_clips_with_a_long_pause() -> None:
+    calls: list[bool] = []
+
+    class Model:
+        def __init__(self, second_word_s: float) -> None:
+            self.second_word_s = second_word_s
+
+        def transcribe(self, audio: Any, vad_filter: bool = False, **options: Any) -> tuple[Any, None]:
+            calls.append(vad_filter)
+            first = 1.0 if vad_filter else 3.0
+            words = [(first, first + 0.4, "next"), (self.second_word_s, self.second_word_s + 0.4, "at")]
+            return [
+                SimpleNamespace(words=[SimpleNamespace(start=s, end=e, word=w) for s, e, w in words])
+            ], None
+
+    audio = np.zeros(16000, dtype=np.float32)
+    assert Transcriber(lambda d: Model(4.0), "cpu", None, "")(audio)[0].start_s == 3.0
+    assert calls == [True, False]
+    calls.clear()
+    assert Transcriber(lambda d: Model(1.5), "cpu", None, "")(audio)[0].start_s == 1.0
+    assert calls == [True]

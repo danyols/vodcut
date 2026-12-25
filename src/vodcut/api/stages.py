@@ -22,7 +22,7 @@ from pathlib import Path
 from vodcut.api.jobs import Clip, Job, Lane
 from vodcut.config import RenderConfig, ScoringConfig
 from vodcut.ingest import media
-from vodcut.ingest.chat import load_chat
+from vodcut.ingest.chat import load_chat, load_streamer
 from vodcut.ingest.download import (
     VodBusyError,
     download_chat,
@@ -31,6 +31,7 @@ from vodcut.ingest.download import (
     vod_lock,
     vod_paths,
 )
+from vodcut.names import merge_names, saved_names, split_names
 from vodcut.render.asr import Transcriber, load_transcriber
 from vodcut.render.render import add_names, choose_encoder, clip_name, render_clip
 from vodcut.render.select import choose_windows
@@ -146,7 +147,8 @@ class Stages:
         for leftover in folder.glob(".render-*"):  # from a worker that was killed
             shutil.rmtree(leftover, ignore_errors=True)
 
-        video = vod_paths(self.data_dir, request.vod).video
+        paths = vod_paths(self.data_dir, request.vod)
+        video = paths.video
         cfg = self.render
         if request.facecam is not None:
             cfg = cfg.model_copy(update={"facecam": request.facecam})
@@ -158,7 +160,9 @@ class Stages:
             self._encoder = choose_encoder(cfg.encoder)
         transcribe = None
         if request.captions and media.probe(video).has_audio:
-            transcribe = self._speech(add_names(cfg.hotwords, request.names), job, timings)
+            saved = saved_names(self.data_dir, load_streamer(paths.chat))
+            names = merge_names(saved, split_names(request.names))
+            transcribe = self._speech(add_names(cfg.hotwords, ", ".join(names)), job, timings)
         for clip in missing:
             target = folder / clip.file
             render_clip(

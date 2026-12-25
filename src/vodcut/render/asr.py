@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from difflib import SequenceMatcher
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -22,6 +24,41 @@ SAMPLE_RATE = 16000  # what whisper models are trained on
 
 # (model name, "cuda" or "cpu") -> a faster_whisper.WhisperModel
 ModelFactory = Callable[[str, str], Any]
+
+
+LONG_GAP_S = 1.0
+MOVED_S = 0.5
+
+
+def _plain(word: Word) -> str:
+    return "".join(c for c in word.text.casefold() if c.isalnum())
+
+
+def has_long_gap(words: Sequence[Word]) -> bool:
+    return any(b.start_s - a.end_s > LONG_GAP_S for a, b in pairwise(words))
+
+
+def move_early_words(words: Sequence[Word], uncut: Sequence[Word]) -> list[Word]:
+    """Correct words that are shown before a pause although they are said after it.
+
+    The model hears the clip with the silence cut out. If noise before the cut was taken for
+    speech, the first word after the pause can be placed on that noise, seconds too early.
+    ``uncut`` is the same clip recognised without cutting. Its text is less reliable, so only
+    its times are used, and only for the words right before a long gap.
+    """
+    matcher = SequenceMatcher(None, [_plain(w) for w in words], [_plain(w) for w in uncut], autojunk=False)
+    twin = {
+        block.a + k: uncut[block.b + k] for block in matcher.get_matching_blocks() for k in range(block.size)
+    }
+    fixed = list(words)
+    for index in range(len(words) - 2, -1, -1):
+        following = fixed[index + 1]
+        if words[index + 1].start_s - words[index].end_s <= LONG_GAP_S and following == words[index + 1]:
+            continue  # neither before a gap, nor before a word that was itself moved
+        other = twin.get(index)
+        if other and words[index].start_s + MOVED_S < other.start_s <= following.start_s:
+            fixed[index] = Word(other.start_s, min(other.end_s, following.start_s), words[index].text)
+    return fixed
 
 
 class AsrError(RuntimeError):
@@ -48,11 +85,17 @@ class Transcriber:
 
     def _run(self, audio: npt.NDArray[np.float32]) -> list[Word]:
         # vad_filter drops stretches without speech, where whisper tends to invent words.
+        words = self._recognise(audio, vad_filter=True)
+        if has_long_gap(words):
+            words = move_early_words(words, self._recognise(audio, vad_filter=False))
+        return words
+
+    def _recognise(self, audio: npt.NDArray[np.float32], vad_filter: bool) -> list[Word]:
         segments, _info = self._model.transcribe(
             audio,
             language=self._language,
             word_timestamps=True,
-            vad_filter=True,
+            vad_filter=vad_filter,
             hotwords=self._hotwords,
         )
         return [

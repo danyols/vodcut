@@ -29,6 +29,7 @@ from vodcut.core import Window
 from vodcut.ingest import media
 from vodcut.ingest.download import VodBusyError, vod_lock, vod_paths
 from vodcut.ingest.media import MediaError
+from vodcut.names import save_names
 from vodcut.render.captions import Word
 from vodcut.render.render import render_clip
 
@@ -258,3 +259,21 @@ def test_leftovers_of_a_killed_render_are_removed(data_dir: Path) -> None:
     (left / "clip.mp4").write_bytes(b"half a clip")
     clips = stages.make_clips(job, [])
     assert [p.name for p in left.parent.iterdir()] == [clips[0].file]
+
+
+def test_a_job_uses_the_streamers_saved_names(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    heard: list[str] = []
+    monkeypatch.setattr(stages_module, "load_streamer", lambda chat: "jasontheween")
+    save_names(data_dir, "jasontheween", ["Lacy"])
+
+    def speech(self: Stages, hotwords: str, *rest: object) -> object:
+        heard.append(hotwords)
+        return lambda audio: []
+
+    monkeypatch.setattr(Stages, "_speech", speech)
+    job = cpu_job(captions=True)
+    job.request = JobRequest(vod="123", names="Chibu")
+    stages = make_stages(data_dir)
+    stages.select(job, [])
+    stages.make_clips(job, [])
+    assert heard[0].endswith(", Lacy, Chibu")

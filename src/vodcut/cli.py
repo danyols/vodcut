@@ -46,7 +46,7 @@ from vodcut.eval.run import (
 from vodcut.eval.snapshot import take_snapshot, write_snapshot
 from vodcut.eval.sweep import parse_lags
 from vodcut.ingest import media
-from vodcut.ingest.chat import load_chat
+from vodcut.ingest.chat import load_chat, load_streamer
 from vodcut.ingest.download import (
     DownloadError,
     download_chat,
@@ -57,12 +57,14 @@ from vodcut.ingest.download import (
     vod_paths,
 )
 from vodcut.ingest.media import MediaError
+from vodcut.names import load_all, merge_names, save_names, saved_names, split_names
 from vodcut.pipeline import check_weights, score_vod
 from vodcut.render.asr import AsrError, load_transcriber
 from vodcut.render.render import (
     add_names,
     choose_encoder,
     clip_name,
+    data_dir_of,
     parse_box,
     parse_span,
     parse_time,
@@ -376,7 +378,7 @@ def render_command_(
         False, "--hq", help="Take the picture from Twitch in full quality, only for the clips rendered."
     ),
     names: str = typer.Option(
-        "", "--names", help='Names to spell right in the captions, e.g. "Marlon, Jason".'
+        "", "--names", help='More names to spell right, e.g. "Marlon, Jason". See `vodcut names`.'
     ),
     captions: bool = typer.Option(True, "--captions/--no-captions", help="Burn in captions."),
     encoder: str | None = typer.Option(None, "--encoder", help="auto, h264_nvenc or libx264."),
@@ -422,7 +424,11 @@ def render_command_(
         transcribe = None
         if captions and spans:
             with stage("load_asr", sink=timings):
-                transcribe = load_transcriber(cfg.whisper_model, cfg.language, add_names(cfg.hotwords, names))
+                data_dir = data_dir_of(video)
+                chat_log = chat if chat is not None else video.with_name("chat.json")
+                saved = saved_names(data_dir, load_streamer(chat_log)) if data_dir is not None else []
+                hotwords = add_names(cfg.hotwords, ", ".join(merge_names(saved, split_names(names))))
+                transcribe = load_transcriber(cfg.whisper_model, cfg.language, hotwords)
         for rank, (start_s, end_s) in enumerate(spans, start=1):
             typer.echo(f"rendering clip {rank} of {len(spans)}", err=True)
             target = folder / clip_name(rank, start_s)
@@ -438,6 +444,29 @@ def render_command_(
         "timings": [{"stage": t.name, "seconds": round(t.seconds, 4)} for t in timings],
     }
     typer.echo(json.dumps(payload, indent=2))
+
+
+@app.command("names")
+def names_command(
+    streamer: str | None = typer.Argument(None, help="Twitch name, e.g. jasontheween. Omit to list all."),
+    names: str = typer.Argument("", help='Names to add, e.g. "Lacy, Chibu, CORE".'),
+    remove: bool = typer.Option(False, "--remove", help="Take these names off the list instead."),
+    data_dir: Path = DATA_DIR_OPTION,
+) -> None:
+    """Save the names a streamer's captions should spell right. Used for all of their VODs."""
+    try:
+        if streamer is not None and names:
+            old, given = saved_names(data_dir, streamer), split_names(names)
+            gone = {name.casefold() for name in given}
+            new = [n for n in old if n.casefold() not in gone] if remove else merge_names(old, given)
+            save_names(data_dir, streamer, new)
+        everyone = load_all(data_dir)
+    except (ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    shown = everyone if streamer is None else {streamer.casefold(): everyone.get(streamer.casefold(), [])}
+    for name, saved in shown.items():
+        typer.echo(f"{name}: {', '.join(saved) or '(no names yet)'}")
 
 
 @app.command("frame")

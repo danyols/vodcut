@@ -84,3 +84,16 @@ def load_chat(path: Path) -> list[ChatMessage]:
     # and which plain utf-8 + json rejects.
     with path.open(encoding="utf-8-sig") as handle:
         return parse_chat(json.load(handle))
+
+
+def load_streamer(path: Path) -> str | None:
+    """The streamer's login name, if there is a chat log and it says so."""
+    if not path.is_file():
+        return None
+    with path.open(encoding="utf-8-sig") as handle:
+        root = json.load(handle)
+    streamer = root.get("streamer") if isinstance(root, dict) else None
+    if not isinstance(streamer, dict):
+        return None
+    name = streamer.get("login") or streamer.get("name")
+    return name if isinstance(name, str) else None

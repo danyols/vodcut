@@ -644,3 +644,42 @@ the loading time. A lock released between jobs would let two workers each keep a
 might be faster. M5 can measure whether that is worth having. The lock expires after 30 s without a
 heartbeat. If the PC sleeps longer than that in the middle of a job, a second worker can take over
 while the first finishes its job, and both use the GPU until then. The first one's report is refused.
+
+---
+
+## D31. Names for the captions: a short list per streamer, not one long list
+
+**Problem.** The most common caption mistakes were names: "Shibu" for Chibu, "Lacey" for Lacy.
+
+**Options.** One list of about a hundred well-known streamers for every video; a short list per
+streamer; correcting the text afterwards by similarity.
+
+**Chose.** A short list per streamer in `<data>/names.json`, edited with `vodcut names`. The chat log
+says whose VOD it is. At most 30 names.
+
+**Why.** On nine real clips the long list spelled some names right, but it also wrote a name that
+nobody said, glued words together ("theCore") and lost half of one clip's speech. It was 411 tokens,
+and the library keeps only the first 223 or so. The short list fixed the names without those effects.
+
+**Tradeoff accepted.** Someone has to type the names, and the comparison was by eye. The model still
+misses a name it cannot hear, such as "Lacy" said quickly.
+
+---
+
+## D32. Caption times are checked with a second pass when there is a long pause
+
+**Problem.** In one clip "Next" was shown at 2.5 s and said at 6.0 s. Silence is cut out before
+recognition. Crowd noise before the cut was taken for speech, and the word was placed on it.
+
+**Options.** Do not cut silence; tune the silence detector; recognise a second time without cutting
+and use only its times.
+
+**Chose.** The second pass, only for clips with a gap of over 1 s between words, and only to move the
+words right before a gap.
+
+**Why.** Without cutting, the model invented whole sentences over music with no speech. Its times were
+right in the case that was checked, though. Of 858 words compared in 19 clips, 17 differed by more
+than half a second, so a narrow correction is enough.
+
+**Tradeoff accepted.** Recognition takes about twice as long for those clips. A word that the two
+passes hear differently is not corrected.

@@ -91,6 +91,13 @@ def parse_box(text: str) -> tuple[float, ...]:
     return numbers
 
 
+def data_dir_of(video: Path) -> Path | None:
+    """The data folder of a file saved by ``vodcut download``, or None for any other file."""
+    folder = video.resolve().parent
+    is_vod = folder.name.isascii() and folder.name.isdigit() and folder.parent.name == "vods"
+    return folder.parent.parent if is_vod else None
+
+
 def add_names(hotwords: str, names: str) -> str:
     """Names the captions should expect, added to the configured words."""
     return ", ".join(part for part in (hotwords.strip(), names.strip()) if part)

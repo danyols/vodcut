@@ -16,6 +16,7 @@ from vodcut import cli
 from vodcut.config import RenderConfig
 from vodcut.ingest import media
 from vodcut.ingest.media import MediaError
+from vodcut.names import save_names
 from vodcut.render.captions import Word
 from vodcut.render.render import choose_encoder, render_clip
 
@@ -209,3 +210,26 @@ def test_names_reach_speech_recognition(
     assert result.exit_code == 0, result.output
     assert seen[0].endswith(", Marlon")
     assert "lowkey" in seen[0]
+
+
+def test_saved_names_are_used_for_the_streamers_vods(
+    fixture_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "vods" / "123"
+    folder.mkdir(parents=True)
+    video = folder / "video.mp4"
+    shutil.copy(fixture_video, video)
+    (folder / "chat.json").write_text(json.dumps({"streamer": {"login": "jasontheween"}, "comments": []}))
+    save_names(tmp_path, "jasontheween", ["Lacy", "core"])
+    save_names(tmp_path, "someone", ["Wrong"])
+    seen: list[str] = []
+
+    def load(name: str, language: str | None, hotwords: str) -> Any:
+        seen.append(hotwords)
+        return lambda audio: []
+
+    monkeypatch.setattr(cli, "load_transcriber", load)
+    args = ["render", str(video), "--at", "1-2", "--encoder", "libx264", "--names", "CORE"]
+    result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    assert seen[0].endswith(", Lacy, CORE")
