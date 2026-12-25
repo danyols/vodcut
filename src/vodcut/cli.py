@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -18,6 +19,9 @@ from dotenv import find_dotenv, load_dotenv
 from vodcut import __version__, doctor
 from vodcut.api.jobs import Lane
 from vodcut.api.queue import JobQueue
+from vodcut.bench.cases import make_cases, sample_command, shift_chat
+from vodcut.bench.measure import measure_all
+from vodcut.bench.report import bench_record, environment, render_bench
 from vodcut.config import RenderConfig, ScoringConfig, load_render_config, load_scoring_config
 from vodcut.core import Window
 from vodcut.eval.ground_truth import merge_moments, usable_clips
@@ -315,6 +319,56 @@ def eval_command(
         path = write_run(record, data_dir / "eval")
         section = render_run(record)
         append_to_eval_md(eval_md, section)
+    except (MediaError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(section)
+    typer.echo(f"run record: {path}", err=True)
+
+
+@app.command("bench")
+def bench_command(
+    video: Path = typer.Argument(..., help="A VOD saved by `download`; its chat.json is used too."),
+    label: str = typer.Option(..., "--label", help="What this run is. Shown in BENCHMARKS.md."),
+    start: str = typer.Option("1:00:00", "--start", help="Where in the VOD the sample starts."),
+    minutes: float = typer.Option(10.0, "--minutes", min=0.1, help="Length of the sample."),
+    config: Path | None = typer.Option(None, "--config", help="TOML file with [scoring] and [render]."),
+    data_dir: Path = DATA_DIR_OPTION,
+    bench_md: Path = typer.Option(Path("BENCHMARKS.md"), "--bench-md", help="Report to append to."),
+) -> None:
+    """Time each stage on a piece of a VOD; record the run and append it to BENCHMARKS.md."""
+    try:
+        check_eval_md(bench_md)
+        scoring, rendering = load_scoring_config(config), load_render_config(config)
+        start_s, vod = parse_time(start), vod_id_of(video)
+        if start_s + minutes * 60 > media.probe_duration(video):
+            raise ValueError(f"{minutes:g} minutes from {start} is past the end of the video")
+        chat_log = video.with_name("chat.json")
+        chat = load_chat(chat_log) if chat_log.is_file() else []
+        sha, dirty = git_state(Path(__file__).parent)
+        folder = data_dir / "bench"
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".run-") as name:
+            work = Path(name).resolve()
+            sample = work / "sample.mp4"
+            media.run_in(work, sample_command(video.resolve(), start_s, minutes * 60, sample))
+            info = media.probe(sample)
+            cases = make_cases(sample, shift_chat(chat, start_s, info.duration_s), work, scoring, rendering)
+            results = measure_all(cases, lambda c: typer.echo(f"measuring {c.stage}: {c.variant}", err=True))
+        record = bench_record(
+            results,
+            environment(),
+            {"vod": vod, "start_s": start_s, "length_s": info.duration_s, "height": info.height},
+            scoring,
+            rendering,
+            sha,
+            dirty,
+            f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
+            label,
+        )
+        path = write_run(record, folder, kind="bench")
+        section = render_bench(record)
+        append_to_eval_md(bench_md, section)
     except (MediaError, ValueError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(1) from exc

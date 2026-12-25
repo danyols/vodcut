@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from vodcut.eval.run import InputRecord
     from vodcut.eval.sweep import VodSweep
 
+REPORTS = (":(top,exclude)EVAL.md", ":(top,exclude)BENCHMARKS.md")  # written by the runs themselves
 BEGIN_MARKER = "<!-- BEGIN GENERATED RESULTS: do not edit by hand -->"
 END_MARKER = "<!-- END GENERATED RESULTS -->"
 NO_RUNS = "No runs yet."  # placeholder inside the generated block until the first run
@@ -36,7 +37,7 @@ def config_hash(cfg: ScoringConfig) -> str:
 def git_state(repo: Path) -> tuple[str, bool]:
     """(short commit hash, whether there are uncommitted changes). ("unknown", True) off git.
 
-    EVAL.md is ignored: every run appends to it, so counting it would mark each run after
+    The reports are ignored: every run appends to one, so counting it would mark each run after
     the first as dirty although the code is exactly the commit. Untracked files count only
     under src/: code the commit lacks. ``:(top)`` makes the checks cover the whole
     repository even when ``repo`` is a directory inside it.
@@ -48,9 +49,7 @@ def git_state(repo: Path) -> tuple[str, bool]:
         ).stdout.strip()
 
     try:
-        changes = git(
-            "status", "--porcelain", "--untracked-files=no", "--", ":(top)", ":(top,exclude)EVAL.md"
-        )
+        changes = git("status", "--porcelain", "--untracked-files=no", "--", ":(top)", *REPORTS)
         new_code = git("ls-files", "--others", "--exclude-standard", "--", ":(top)src")
         return git("rev-parse", "--short", "HEAD"), bool(changes or new_code)
     except (OSError, subprocess.CalledProcessError):
