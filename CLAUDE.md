@@ -79,6 +79,6 @@ data/        gitignored: VODs, chat logs, Helix snapshots, outputs, raw eval/ben
 
 ## Milestone workflow
 
-After each milestone: run all tests, lint, and mypy; have a subagent review the milestone
+After each milestone: run all tests, lint, and mypy; have the `milestone-reviewer` subagent review the milestone
 diff for bugs and untested paths; fix findings; update PLAN.md status and the learning docs;
 then commit with a clear message.
