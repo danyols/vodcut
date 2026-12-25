@@ -20,3 +20,7 @@ build/
 .idea/
 Thumbs.db
 .DS_Store
+
+# Dan's private notes
+/INTERVIEW.md
+/LEARNING.md

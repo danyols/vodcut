@@ -766,4 +766,5 @@ one missed. The full name also had to be on the streamer's list of names. Three 
 to be readable are easier to choose from than settings.
 
 **Tradeoff accepted.** Judged on two clips, not measured on a labelled set. The model is a 1.6 GB
-download, kept in the data folder, and is slower, above all without a GPU (BENCHMARKS.md).
+download, kept in the data folder. In BENCHMARKS.md it is slower than the small model without a GPU.
+With one it was faster on the sample, where it needed one run and the small model two.

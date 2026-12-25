@@ -74,4 +74,29 @@ Commit `841d15f`, config `1e4e0c89965d`. Sample: 10.0 min of 480p video from 720
 | encode 1080x1920 | NVENC | 30 s | 4.02 s | 3.91 s | 3.90 to 3.92 s | 8x |  |
 | encode 1080x1920 | libx264 | 30 s | 5.51 s | 5.73 s | 5.64 to 5.80 s | 5x |  |
 
+### desktop PC, larger speech model (2026-12-25T20:50:09Z)
+
+Commit `9ae4acf`, config `1e4e0c89965d`. Sample: 10.0 min of 480p video from 3600 s into VOD 2962608313, with 2272 chat messages.
+
+- GPU: NVIDIA GeForce RTX 2080, driver 610.88, 8192 MiB
+- CUDA (driver): 13.3
+- CPU: Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz
+- OS: Windows 10.0.26200
+- ffmpeg: 9.1-essentials_build-www.gyan.dev
+- faster-whisper: 1.2.1
+- ctranslate2: 4.9.0
+- Python: 3.11.18
+
+| Stage | How | Video | First run | Median of warm runs | Warm range | Times real time | Note |
+|---|---|---|---|---|---|---|---|
+| choose clips | without scene detection | 601 s | 0.58 s | 0.55 s | 0.55 to 0.58 s | 1093x |  |
+| choose clips | with scene detection | 601 s | 4.25 s | 4.29 s | 4.18 to 4.41 s | 140x |  |
+| decode audio | CPU | 601 s | 0.49 s | 0.49 s | 0.48 to 0.49 s | 1234x |  |
+| scene detection | CPU | 601 s | 4.02 s | 3.75 s | 3.70 to 4.07 s | 160x |  |
+| scene detection | NVDEC | 601 s | 5.02 s | 4.96 s | 4.94 to 5.09 s | 121x |  |
+| captions (large-v3-turbo) | GPU | 30 s | 3.96 s | 0.70 s | 0.69 to 0.70 s | 43x | 102 words, model run 1x |
+| captions (large-v3-turbo) | CPU | 30 s | 20.30 s | 16.71 s | 16.55 to 16.79 s | 2x | 104 words, model run 1x |
+| encode 1080x1920 | NVENC | 30 s | 4.00 s | 3.87 s | 3.87 to 3.90 s | 8x |  |
+| encode 1080x1920 | libx264 | 30 s | 4.47 s | 4.45 s | 4.45 to 4.47 s | 7x |  |
+
 <!-- END GENERATED RESULTS -->
