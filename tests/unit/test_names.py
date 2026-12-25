@@ -73,3 +73,15 @@ def test_the_streamer_comes_from_the_chat_log(tmp_path: Path, root: object, expe
 
 def test_no_chat_log_means_no_streamer(tmp_path: Path) -> None:
     assert load_streamer(tmp_path / "missing.json") is None
+
+
+def test_a_broken_chat_log_means_no_streamer(tmp_path: Path) -> None:
+    path = tmp_path / "chat.json"
+    path.write_text('{"streamer": {"login"')
+    assert load_streamer(path) is None
+
+
+def test_two_spellings_of_a_streamer_are_merged_not_lost(tmp_path: Path) -> None:
+    names_file(tmp_path).write_text('{"Jason": ["Lacy"], "jason": ["CORE"]}')
+    save_names(tmp_path, "other", ["x"])
+    assert saved_names(tmp_path, "jason") == ["Lacy", "CORE"]

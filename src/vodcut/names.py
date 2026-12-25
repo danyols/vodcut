@@ -42,7 +42,10 @@ def load_all(data_dir: Path) -> dict[str, list[str]]:
     )
     if not valid:
         raise ValueError(f'{path} must look like {{"streamer": ["Name", "Name"]}}')
-    return {streamer.casefold(): names for streamer, names in saved.items()}
+    everyone: dict[str, list[str]] = {}
+    for streamer, names in saved.items():  # edited by hand, it may hold both "Jason" and "jason"
+        everyone[streamer.casefold()] = merge_names(everyone.get(streamer.casefold(), []), names)
+    return everyone
 
 
 def saved_names(data_dir: Path, streamer: str | None) -> list[str]:

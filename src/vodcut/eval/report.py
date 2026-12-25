@@ -204,7 +204,7 @@ def check_eval_md(path: Path) -> str:
     Called before a run starts too, so that hours of scoring are not lost to a bad path.
     """
     if not path.is_file():
-        raise ValueError(f"{path} not found; run from the repository root or pass --eval-md")
+        raise ValueError(f"{path} not found; run from the repository root, or pass its path")
     text = path.read_text(encoding="utf-8")
     begin, end = text.find(BEGIN_MARKER), text.find(END_MARKER)
     if begin < 0 or end < begin:

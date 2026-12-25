@@ -13,6 +13,7 @@ records in `data/bench/`; nothing there is typed by hand.
   empty disk cache: the sample was just written, so it is probably in memory.
 - Stages run one at a time. Close other programs first; the warm range shows how steady it was.
 - "Times real time" is seconds of video handled per second of work.
+- The note on a captions row says how much work it was: a clip with a long pause runs the model twice.
 - Captions and encoding are per 30 s clip. The other stages grow with the length of the VOD.
 - Downloading is not measured, because it depends on the network and on Twitch.
 - The encoding rows compare speed only. The two encoders do not give the same quality or file size

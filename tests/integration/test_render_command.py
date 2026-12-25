@@ -233,3 +233,26 @@ def test_saved_names_are_used_for_the_streamers_vods(
     result = CliRunner().invoke(cli.app, args)
     assert result.exit_code == 0, result.output
     assert seen[0].endswith(", Lacy, CORE")
+
+
+def test_the_streamer_is_read_from_the_chat_log_that_was_given(
+    fixture_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "vods" / "123"
+    folder.mkdir(parents=True)
+    shutil.copy(fixture_video, folder / "video.mp4")
+    (folder / "chat.json").write_text(json.dumps({"streamer": {"login": "someone"}, "comments": []}))
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"streamer": {"login": "jasontheween"}, "comments": []}))
+    save_names(tmp_path, "jasontheween", ["Lacy"])
+    seen: list[str] = []
+
+    def load(name: str, language: str | None, hotwords: str) -> Any:
+        seen.append(hotwords)
+        return lambda audio: []
+
+    monkeypatch.setattr(cli, "load_transcriber", load)
+    args = ["render", str(folder / "video.mp4"), "--chat", str(other), "--at", "1-2", "--encoder", "libx264"]
+    result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    assert seen[0].endswith(", Lacy")

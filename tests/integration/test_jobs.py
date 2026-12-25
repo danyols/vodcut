@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -263,7 +264,6 @@ def test_leftovers_of_a_killed_render_are_removed(data_dir: Path) -> None:
 
 def test_a_job_uses_the_streamers_saved_names(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     heard: list[str] = []
-    monkeypatch.setattr(stages_module, "load_streamer", lambda chat: "jasontheween")
     save_names(data_dir, "jasontheween", ["Lacy"])
 
     def speech(self: Stages, hotwords: str, *rest: object) -> object:
@@ -275,5 +275,7 @@ def test_a_job_uses_the_streamers_saved_names(data_dir: Path, monkeypatch: pytes
     job.request = JobRequest(vod="123", names="Chibu")
     stages = make_stages(data_dir)
     stages.select(job, [])
+    chat = {"streamer": {"login": "jasontheween"}, "comments": []}
+    vod_paths(data_dir, "123").chat.write_text(json.dumps(chat))
     stages.make_clips(job, [])
     assert heard[0].endswith(", Lacy, Chibu")

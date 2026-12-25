@@ -331,7 +331,7 @@ def bench_command(
     video: Path = typer.Argument(..., help="A VOD saved by `download`; its chat.json is used too."),
     label: str = typer.Option(..., "--label", help="What this run is. Shown in BENCHMARKS.md."),
     start: str = typer.Option("1:00:00", "--start", help="Where in the VOD the sample starts."),
-    minutes: float = typer.Option(10.0, "--minutes", min=0.1, help="Length of the sample."),
+    minutes: float = typer.Option(10.0, "--minutes", min=1, help="Length of the sample."),
     config: Path | None = typer.Option(None, "--config", help="TOML file with [scoring] and [render]."),
     data_dir: Path = DATA_DIR_OPTION,
     bench_md: Path = typer.Option(Path("BENCHMARKS.md"), "--bench-md", help="Report to append to."),
@@ -353,12 +353,19 @@ def bench_command(
             sample = work / "sample.mp4"
             media.run_in(work, sample_command(video.resolve(), start_s, minutes * 60, sample))
             info = media.probe(sample)
-            cases = make_cases(sample, shift_chat(chat, start_s, info.duration_s), work, scoring, rendering)
+            heard = shift_chat(chat, start_s, info.duration_s)
+            cases = make_cases(sample, heard, work, scoring, rendering)
             results = measure_all(cases, lambda c: typer.echo(f"measuring {c.stage}: {c.variant}", err=True))
         record = bench_record(
             results,
             environment(),
-            {"vod": vod, "start_s": start_s, "length_s": info.duration_s, "height": info.height},
+            {
+                "vod": vod,
+                "start_s": start_s,
+                "length_s": info.duration_s,
+                "height": info.height,
+                "chat_messages": len(heard),
+            },
             scoring,
             rendering,
             sha,

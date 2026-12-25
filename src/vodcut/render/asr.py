@@ -28,6 +28,7 @@ ModelFactory = Callable[[str, str], Any]
 
 LONG_GAP_S = 1.0
 MOVED_S = 0.5
+OVERLAP_S = 0.2  # word times of the two passes differ this much without meaning anything
 
 
 def _plain(word: Word) -> str:
@@ -56,7 +57,11 @@ def move_early_words(words: Sequence[Word], uncut: Sequence[Word]) -> list[Word]
         if words[index + 1].start_s - words[index].end_s <= LONG_GAP_S and following == words[index + 1]:
             continue  # neither before a gap, nor before a word that was itself moved
         other = twin.get(index)
-        if other and words[index].start_s + MOVED_S < other.start_s <= following.start_s:
+        if other is None or other.start_s <= words[index].start_s + MOVED_S:
+            continue
+        # It must fit before the next word. If not, it is that next word: the same word was said
+        # on both sides of the pause, and the second pass only heard the later one.
+        if other.start_s < following.start_s and other.end_s <= following.start_s + OVERLAP_S:
             fixed[index] = Word(other.start_s, min(other.end_s, following.start_s), words[index].text)
     return fixed
 
@@ -78,6 +83,7 @@ class Transcriber:
         self._language = language
         self._hotwords = hotwords or None
         self._model = make(device)
+        self.passes = 0  # how often the model has run, for the benchmark
 
     def expect(self, hotwords: str) -> None:
         """Change the expected words, without loading the model again."""
@@ -91,6 +97,7 @@ class Transcriber:
         return words
 
     def _recognise(self, audio: npt.NDArray[np.float32], vad_filter: bool) -> list[Word]:
+        self.passes += 1
         segments, _info = self._model.transcribe(
             audio,
             language=self._language,

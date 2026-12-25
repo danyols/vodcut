@@ -79,6 +79,7 @@ def bench_record(
                 "warm_s": r.warm_s,
                 "median_s": r.median_s,
                 "error": r.error,
+                "note": r.note,
             }
             for r in results
         ],
@@ -92,21 +93,23 @@ def render_bench(record: dict[str, Any]) -> str:
         f"### {record['label']} ({record['timestamp']})",
         "",
         f"Commit `{sha}`, config `{record['config_hash']}`. Sample: {sample['length_s'] / 60:.1f} min of "
-        f"{sample['height']}p video from {sample['start_s']:.0f} s into VOD {sample['vod']}.",
+        f"{sample['height']}p video from {sample['start_s']:.0f} s into VOD {sample['vod']}, "
+        f"with {sample['chat_messages']} chat messages.",
         "",
         *(f"- {name}: {value}" for name, value in record["environment"].items()),
         "",
-        "| Stage | How | Video | First run | Median of warm runs | Warm range | Times real time |",
-        "|---|---|---|---|---|---|---|",
+        "| Stage | How | Video | First run | Median of warm runs | Warm range | Times real time | Note |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in record["results"]:
         start = f"| {r['stage']} | {r['variant']} | {r['media_s']:.0f} s "
         if r["error"] is not None:
             reason = " ".join(r["error"].split()).replace("|", "/")[:120]
-            lines.append(f"{start}| | could not run: {reason} | | |")
+            lines.append(f"{start}| | could not run: {reason} | | | |")
             continue
         lines.append(
             f"{start}| {r['cold_s']:.2f} s | {r['median_s']:.2f} s "
-            f"| {min(r['warm_s']):.2f} to {max(r['warm_s']):.2f} s | {r['media_s'] / r['median_s']:.0f}x |"
+            f"| {min(r['warm_s']):.2f} to {max(r['warm_s']):.2f} s "
+            f"| {r['media_s'] / r['median_s']:.0f}x | {r['note']} |"
         )
     return "\n".join(lines) + "\n"

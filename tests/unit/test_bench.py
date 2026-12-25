@@ -16,10 +16,12 @@ def test_the_first_run_is_kept_apart_from_the_median() -> None:
     durations = iter([9.0, 3.0, 1.0, 2.0])
     now = [0.0]
 
-    def work() -> None:
+    def work() -> str:
         now[0] += next(durations)
+        return "7 words"
 
     result = measure(Case("s", "v", 60.0, work), warm=3, clock=lambda: now[0])
+    assert result.note == "7 words"
     assert (result.cold_s, result.warm_s, result.median_s) == (9.0, [3.0, 1.0, 2.0], 2.0)
 
 
@@ -73,16 +75,16 @@ def test_the_environment_of_a_pc_without_a_gpu() -> None:
 
 def test_the_report_comes_from_the_saved_record() -> None:
     results = [
-        Result("encode", "NVENC", 30.0, 5.0, [2.0, 3.0, 4.0]),
+        Result("encode", "NVENC", 30.0, 5.0, [2.0, 3.0, 4.0], note="fine"),
         Result("encode", "libx264", 30.0, error="RuntimeError: a | b\nc"),
     ]
-    sample = {"vod": "1", "start_s": 60.0, "length_s": 600.0, "height": 480}
+    sample = {"vod": "1", "start_s": 60.0, "length_s": 600.0, "height": 480, "chat_messages": 7}
     record = bench_record(
         results, {"GPU": "X"}, sample, ScoringConfig(), RenderConfig(), "abc", True, "2026", "first"
     )
     text = render_bench(json.loads(json.dumps(record)))
     assert "### first (2026)" in text
     assert "`abc + uncommitted changes`" in text
-    assert "| encode | NVENC | 30 s | 5.00 s | 3.00 s | 2.00 to 4.00 s | 10x |" in text
+    assert "| encode | NVENC | 30 s | 5.00 s | 3.00 s | 2.00 to 4.00 s | 10x | fine |" in text
     assert "could not run: RuntimeError: a / b c" in text
     assert "- GPU: X" in text

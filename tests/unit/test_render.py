@@ -227,9 +227,23 @@ def test_all_the_words_before_the_pause_that_belong_after_it_are_moved() -> None
 
 
 def test_words_away_from_a_pause_keep_their_times() -> None:
-    words = timed((0.0, 0.3, "a"), (0.3, 0.6, "b"), (5.0, 5.3, "c"), (5.3, 5.6, "d"))
-    uncut = timed((0.0, 0.3, "a"), (0.4, 0.6, "b"), (5.0, 5.3, "c"), (6.3, 6.6, "d"))
+    """The second pass disagrees about "c" by more than MOVED_S, but no long gap follows it."""
+    words = timed((0.0, 0.3, "a"), (0.3, 0.6, "b"), (5.0, 5.3, "c"), (6.0, 6.3, "d"))
+    uncut = timed((0.0, 0.3, "a"), (0.4, 0.6, "b"), (5.6, 5.9, "c"), (6.0, 6.3, "d"))
     assert move_early_words(words, uncut) == words
+
+
+def test_a_word_said_on_both_sides_of_a_pause_stays_where_it_was() -> None:
+    words = timed((1.0, 1.4, "no"), (5.0, 5.4, "no"))
+    assert move_early_words(words, timed((5.0, 5.4, "no"))) == words
+    assert move_early_words(words, timed((4.9, 5.4, "no"))) == words
+
+
+def test_a_moved_word_never_comes_after_or_overlaps_the_next_one() -> None:
+    words = timed((1.0, 1.4, "so"), (5.0, 5.4, "you"))
+    assert move_early_words(words, timed((6.0, 6.3, "so"), (6.3, 6.6, "you"))) == words
+    slightly_over = timed((4.6, 5.1, "so"), (5.1, 5.4, "you"))
+    assert move_early_words(words, slightly_over) == [Word(4.6, 5.0, "so"), words[1]]
 
 
 def test_other_words_heard_without_cutting_are_ignored() -> None:

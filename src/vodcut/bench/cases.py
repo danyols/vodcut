@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from vodcut.bench.measure import Case
-from vodcut.config import DEFAULT_WEIGHTS, RenderConfig, ScoringConfig
+from vodcut.config import RenderConfig, ScoringConfig
 from vodcut.ingest import media
 from vodcut.ingest.chat import ChatMessage
 from vodcut.pipeline import score_vod
@@ -18,8 +18,7 @@ from vodcut.render.layout import render_command
 from vodcut.render.render import CAPTIONS_FILE
 
 CLIP_S = 30.0
-# scene detection was part of the default until D33; measured to show what leaving it out saves
-WITH_SCENES = {**DEFAULT_WEIGHTS, "scene_change": 0.5}
+SCENE_WEIGHT = 0.5  # what it was before D33; measured to show what leaving it out saves
 
 
 def sample_command(source: Path, start_s: float, length_s: float, target: Path) -> list[str]:
@@ -48,12 +47,17 @@ def _speech(name: str, device: str, hotwords: str, audio: Any) -> Any:
     """The first run loads the model, so loading is in the cold time only."""
     loaded: list[Transcriber] = []
 
-    def work() -> None:
+    def work() -> str:
         if not loaded:
             loaded.append(Transcriber(lambda d: whisper_model(name, d), device, "en", hotwords))
-        loaded[0](audio)
-        if loaded[0].device != device:
-            raise RuntimeError(f"fell back to the {loaded[0].device}")
+        speech = loaded[0]
+        before = speech.passes
+        words = speech(audio)
+        if speech.device != device:
+            raise RuntimeError(f"fell back to the {speech.device}")
+        if not words:
+            raise RuntimeError("there is no speech in the middle of the sample; choose another --start")
+        return f"{len(words)} words, model run {speech.passes - before}x"  # a long pause needs a 2nd run
 
     return work
 
@@ -62,7 +66,12 @@ def make_cases(
     sample: Path, chat: Sequence[ChatMessage], folder: Path, scoring: ScoringConfig, render: RenderConfig
 ) -> list[Case]:
     length_s = media.probe_duration(sample)
-    with_scenes = scoring.model_copy(update={"weights": WITH_SCENES})
+    if length_s < CLIP_S:
+        raise ValueError(f"the sample is {length_s:.0f} s long, shorter than one {CLIP_S:.0f} s clip")
+
+    def scenes(weight: float) -> ScoringConfig:
+        return scoring.model_copy(update={"weights": {**scoring.weights, "scene_change": weight}})
+
     clip_at = max(0.0, (length_s - CLIP_S) / 2)
     audio = media.decode_clip_audio(sample, clip_at, clip_at + CLIP_S)
     captions = [Caption(t, t + 1.0, "caption") for t in range(int(CLIP_S))]
@@ -88,8 +97,8 @@ def make_cases(
 
     model = render.whisper_model
     return [
-        Case("choose clips", "default", length_s, lambda: choose(scoring)),
-        Case("choose clips", "with scene detection", length_s, lambda: choose(with_scenes)),
+        Case("choose clips", "without scene detection", length_s, lambda: choose(scenes(0.0))),
+        Case("choose clips", "with scene detection", length_s, lambda: choose(scenes(SCENE_WEIGHT))),
         Case("decode audio", "CPU", length_s, lambda: void(media.decode_audio_db(sample, scoring.hop_s))),
         Case("scene detection", "CPU", length_s, lambda: void(media.scene_frames(sample, scoring.scene_fps))),
         Case("scene detection", "NVDEC", length_s, scenes_on_gpu),

@@ -17,10 +17,13 @@ VOD. An unrecognised file shape is an error, because that means the wrong file.
 from __future__ import annotations
 
 import json
+import logging
 import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger("vodcut.chat")
 
 
 @dataclass(frozen=True)
@@ -90,8 +93,12 @@ def load_streamer(path: Path) -> str | None:
     """The streamer's login name, if there is a chat log and it says so."""
     if not path.is_file():
         return None
-    with path.open(encoding="utf-8-sig") as handle:
-        root = json.load(handle)
+    try:
+        with path.open(encoding="utf-8-sig") as handle:
+            root = json.load(handle)
+    except ValueError as exc:  # only needed for the names, so not worth failing for
+        logger.warning("cannot tell whose VOD this is, so no saved names are used: %s: %s", path, exc)
+        return None
     streamer = root.get("streamer") if isinstance(root, dict) else None
     if not isinstance(streamer, dict):
         return None
