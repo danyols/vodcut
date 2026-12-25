@@ -7,6 +7,8 @@ for every VOD (``prepare_vod``) before the first one is decoded.
 from __future__ import annotations
 
 import hashlib
+import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,9 +16,10 @@ from vodcut.config import ScoringConfig
 from vodcut.eval.ground_truth import Clip, usable_clips
 from vodcut.eval.harness import VodEval, evaluate_vod
 from vodcut.eval.snapshot import latest_snapshot_path, load_snapshot
+from vodcut.eval.sweep import VodSweep, sweep_vod
 from vodcut.ingest.chat import load_chat
 from vodcut.ingest.download import vod_paths
-from vodcut.pipeline import score_vod
+from vodcut.pipeline import load_vod, score_vod
 
 # How far the file's length may be from Twitch's figure for the VOD. Covers rounding and a
 # trailing segment; anything larger means the two do not describe the same recording.
@@ -73,6 +76,22 @@ def prepare_vod(data_dir: Path, video_id: str, use_chat: bool) -> VodInputs:
     )
 
 
+def check_split(eval_dir: Path, video_ids: Sequence[str], split: str) -> None:
+    """Refuse to use a VOD as dev after it was held out, or the other way round.
+
+    Held-out numbers only mean something if nothing was ever tuned on those VODs.
+    """
+    for path in sorted(eval_dir.glob("*.json")):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        used = {vod["video_id"] for vod in record["vods"]}
+        clash = sorted(used.intersection(video_ids))
+        if clash and record["split"] != split:
+            raise ValueError(
+                f"VOD {', '.join(clash)} was already used as {record['split']!r} in {path.name}; "
+                f"it cannot be used as {split!r} now"
+            )
+
+
 def check_duration(video_id: str, file_s: float, twitch_s: float) -> None:
     """Refuse a file that does not cover the same stretch of time as the ground truth.
 
@@ -98,6 +117,18 @@ def evaluate_inputs(inputs: VodInputs, cfg: ScoringConfig) -> tuple[VodEval, Inp
     result = evaluate_vod(
         inputs.video_id, scored.signals, inputs.clips, scored.duration_s, cfg, inputs.dropped
     )
-    ran = {signal.name for signal in scored.signals}
+    return result, _input_record(inputs, cfg, {signal.name for signal in scored.signals})
+
+
+def sweep_inputs(
+    inputs: VodInputs, cfg: ScoringConfig, lags: Sequence[float]
+) -> tuple[VodSweep, InputRecord]:
+    messages = load_chat(inputs.chat) if inputs.chat is not None else None
+    ctx, active = load_vod(inputs.video, messages, cfg)
+    result = sweep_vod(inputs.video_id, ctx, active, inputs.clips, lags)
+    return result, _input_record(inputs, cfg, {scorer.name for scorer in active})
+
+
+def _input_record(inputs: VodInputs, cfg: ScoringConfig, ran: set[str]) -> InputRecord:
     missing = sorted(name for name, weight in cfg.weights.items() if weight > 0 and name not in ran)
-    return result, InputRecord(inputs.video_id, inputs.snapshot_name, inputs.snapshot_sha256, missing)
+    return InputRecord(inputs.video_id, inputs.snapshot_name, inputs.snapshot_sha256, missing)

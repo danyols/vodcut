@@ -20,6 +20,7 @@ from vodcut.eval.harness import MIN_USABLE_CLIPS, VodEval, temporary_components
 
 if TYPE_CHECKING:
     from vodcut.eval.run import InputRecord
+    from vodcut.eval.sweep import VodSweep
 
 BEGIN_MARKER = "<!-- BEGIN GENERATED RESULTS: do not edit by hand -->"
 END_MARKER = "<!-- END GENERATED RESULTS -->"
@@ -78,16 +79,29 @@ def run_record(
     }
 
 
-def write_run(record: dict[str, Any], directory: Path) -> Path:
+def sweep_record(
+    vods: Sequence[VodSweep],
+    cfg: ScoringConfig,
+    git_sha: str,
+    git_dirty: bool,
+    timestamp: str,
+    label: str,
+    inputs: Sequence[InputRecord],
+) -> dict[str, Any]:
+    """Like run_record, for a lag sweep. Always dev: a sweep is tuning."""
+    record = run_record([], cfg, git_sha, git_dirty, timestamp, label, split="dev", inputs=inputs)
+    return {**record, "vods": [dataclasses.asdict(vod) for vod in vods]}
+
+
+def write_run(record: dict[str, Any], directory: Path, kind: str = "eval") -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     stamp = str(record["timestamp"]).replace(":", "").replace("-", "")
-    path = directory / f"eval-{stamp}-{record['git_sha']}.json"
+    path = directory / f"{kind}-{stamp}-{record['git_sha']}.json"
     path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8", newline="\n")
     return path
 
 
-def render_run(record: dict[str, Any]) -> str:
-    """Markdown for one run: provenance, then one table per VOD."""
+def _render_provenance(record: dict[str, Any]) -> list[str]:
     sha = record["git_sha"] + (" + uncommitted changes" if record["git_dirty"] else "")
     lines = [
         f"### {record['label']} ({record['timestamp']})",
@@ -110,6 +124,12 @@ def render_run(record: dict[str, Any]) -> str:
             f"**Produced with temporary implementations of: {', '.join(temporary)}.** "
             "Re-run and record before/after when they are replaced."
         )
+    return lines
+
+
+def render_run(record: dict[str, Any]) -> str:
+    """Markdown for one run: provenance, then one table per VOD."""
+    lines = _render_provenance(record)
     for vod in record["vods"]:
         dropped = ", ".join(f"{count} {reason}" for reason, count in vod["dropped"].items() if count)
         lines += [
@@ -135,6 +155,42 @@ def render_run(record: dict[str, Any]) -> str:
             f"| {rnd['recall_mean']:.2f} [{rnd['recall_lo']:.2f}, {rnd['recall_hi']:.2f}] "
             f"| {vod['k']} | mean and 95% range over {rnd['trials']} trials, seed {rnd['seed']} |"
         )
+    return "\n".join(lines) + "\n"
+
+
+def render_sweep(record: dict[str, Any]) -> str:
+    """Markdown for a lag sweep: per method, one row per lag and one column per VOD."""
+    vods = record["vods"]
+    lines = [*_render_provenance(record), "", "Each cell is precision@k / recall."]
+    for vod in vods:
+        note = "" if vod["eligible"] else f" NOT ELIGIBLE: fewer than {MIN_USABLE_CLIPS} usable clips."
+        lines.append(
+            f"- VOD {vod['video_id']}: {vod['duration_s'] / 3600:.2f} h, {vod['usable_clips']} usable clips "
+            f"in {vod['moments']} moments, k = {vod['k']}.{note}"
+        )
+
+    def row(name: str, cells: Sequence[tuple[float, float]]) -> str:
+        mean = (sum(p for p, _ in cells) / len(cells), sum(r for _, r in cells) / len(cells))
+        return f"| {name} | " + " | ".join(f"{p:.2f} / {r:.2f}" for p, r in [*cells, mean]) + " |"
+
+    chance = row("random", [(v["random"]["precision_mean"], v["random"]["recall_mean"]) for v in vods])
+    results = {
+        (r["method"], r["lag_s"], v["video_id"]): (r["precision"], r["recall"])
+        for v in vods
+        for r in v["rows"]
+    }
+    for method in dict.fromkeys(method for method, _, _ in results):
+        lines += [
+            "",
+            f"**{method}**",
+            "",
+            "| chat lag | " + " | ".join(f"VOD {v['video_id']}" for v in vods) + " | mean |",
+            "|---" * (len(vods) + 2) + "|",
+        ]
+        for lag_s in sorted({lag for _, lag, _ in results}):
+            cells = [results[method, lag_s, v["video_id"]] for v in vods]
+            lines.append(row(f"{lag_s:g} s", cells))
+        lines.append(chance)
     return "\n".join(lines) + "\n"
 
 

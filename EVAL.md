@@ -10,6 +10,7 @@ Nothing below the "Results" heading is typed by hand: it is generated from run r
     uv run vodcut snapshot <vod> <vod> ...                  # save ground truth; do this first, it expires
     uv run vodcut download <vod> --max-height 480           # video + chat, once per VOD
     uv run vodcut eval <id> <id> ... --split dev --label "what this run is"
+    uv run vodcut sweep-lag <id> <id> ...                   # try several chat lags, dev VODs only
 
 `eval` never contacts Twitch. It uses the newest snapshot of each VOD, and records that
 snapshot's name and hash with the results. Use the same `--max-height` for every VOD and every
@@ -94,7 +95,8 @@ runtime, random scores about 0.33 precision, and a method scoring 0.40 has found
 
 Weights and the chat lag are tuned on **dev VODs** only. Headline numbers come from **held-out
 VODs** that were not looked at while tuning. `--split dev|test` is required, and every run
-records it along with the VODs used.
+records it along with the VODs used. A VOD already recorded under one split is refused under the
+other, and `sweep-lag` always counts as dev.
 
 ## What these numbers cannot tell you
 

@@ -13,7 +13,7 @@ import typer
 from dotenv import find_dotenv, load_dotenv
 
 from vodcut import __version__, doctor
-from vodcut.config import load_scoring_config
+from vodcut.config import ScoringConfig, load_scoring_config
 from vodcut.eval.ground_truth import merge_moments, usable_clips
 from vodcut.eval.harness import MIN_USABLE_CLIPS
 from vodcut.eval.helix import HelixClient, HelixError, Progress
@@ -22,11 +22,21 @@ from vodcut.eval.report import (
     check_eval_md,
     git_state,
     render_run,
+    render_sweep,
     run_record,
+    sweep_record,
     write_run,
 )
-from vodcut.eval.run import check_duration, evaluate_inputs, prepare_vod
+from vodcut.eval.run import (
+    VodInputs,
+    check_duration,
+    check_split,
+    evaluate_inputs,
+    prepare_vod,
+    sweep_inputs,
+)
 from vodcut.eval.snapshot import take_snapshot, write_snapshot
+from vodcut.eval.sweep import parse_lags
 from vodcut.ingest import media
 from vodcut.ingest.chat import load_chat
 from vodcut.ingest.download import (
@@ -221,6 +231,22 @@ def snapshot_command(
         raise typer.Exit(1) from exc
 
 
+def _prepare_eval(
+    vods: list[str], cfg: ScoringConfig, split: Split, use_chat: bool, data_dir: Path, eval_md: Path
+) -> list[VodInputs]:
+    """Every check that can fail without decoding, for every VOD, before any work starts."""
+    video_ids = [parse_video_id(vod) for vod in vods]
+    if len(set(video_ids)) != len(video_ids):
+        raise ValueError("the same VOD is listed twice")
+    check_weights(DEFAULT_SCORERS, cfg)
+    check_eval_md(eval_md)
+    check_split(data_dir / "eval", video_ids, split.value)
+    prepared = [prepare_vod(data_dir, video_id, use_chat) for video_id in video_ids]
+    for inputs in prepared:
+        check_duration(inputs.video_id, media.probe_duration(inputs.video), inputs.twitch_duration_s)
+    return prepared
+
+
 @app.command("eval")
 def eval_command(
     vods: list[str] = typer.Argument(..., help="VOD IDs already fetched with `download` and `snapshot`."),
@@ -233,16 +259,8 @@ def eval_command(
 ) -> None:
     """Compare vodcut's clips with viewers' clips; record the run and append it to EVAL.md."""
     try:
-        video_ids = [parse_video_id(vod) for vod in vods]
-        if len(set(video_ids)) != len(video_ids):
-            raise ValueError("the same VOD is listed twice")
         cfg = load_scoring_config(config)
-        check_weights(DEFAULT_SCORERS, cfg)
-        check_eval_md(eval_md)
-        prepared = [prepare_vod(data_dir, video_id, use_chat=chat) for video_id in video_ids]
-        for inputs in prepared:
-            file_s = media.probe_duration(inputs.video)
-            check_duration(inputs.video_id, file_s, inputs.twitch_duration_s)
+        prepared = _prepare_eval(vods, cfg, split, chat, data_dir, eval_md)
         # Read before scoring: the code that runs is the code as it is now, not at the end.
         sha, dirty = git_state(Path(__file__).parent)
 
@@ -263,6 +281,46 @@ def eval_command(
         )
         path = write_run(record, data_dir / "eval")
         section = render_run(record)
+        append_to_eval_md(eval_md, section)
+    except (MediaError, ValueError, OSError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(section)
+    typer.echo(f"run record: {path}", err=True)
+
+
+@app.command("sweep-lag")
+def sweep_lag_command(
+    vods: list[str] = typer.Argument(..., help="Dev VOD IDs. Never sweep on held-out VODs."),
+    label: str = typer.Option("chat lag sweep", "--label", help="Shown in EVAL.md."),
+    lags: str = typer.Option("0,5,10,15,20,25,30,35,40", "--lags", help="Chat lags to try, in seconds."),
+    config: Path | None = typer.Option(None, "--config", help="TOML file with a [scoring] table."),
+    data_dir: Path = DATA_DIR_OPTION,
+    eval_md: Path = typer.Option(Path("EVAL.md"), "--eval-md", help="Report to append the results to."),
+) -> None:
+    """Try several chat lags on the dev VODs; record the sweep and append it to EVAL.md."""
+    try:
+        lag_values = parse_lags(lags)
+        cfg = load_scoring_config(config)
+        prepared = _prepare_eval(vods, cfg, Split.dev, True, data_dir, eval_md)
+        sha, dirty = git_state(Path(__file__).parent)
+
+        results = []
+        for inputs in prepared:
+            typer.echo(f"sweeping VOD {inputs.video_id}", err=True)
+            with stage("sweep_vod"):
+                results.append(sweep_inputs(inputs, cfg, lag_values))
+        record = sweep_record(
+            [result for result, _ in results],
+            cfg,
+            git_sha=sha,
+            git_dirty=dirty,
+            timestamp=f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}",
+            label=label,
+            inputs=[entry for _, entry in results],
+        )
+        path = write_run(record, data_dir / "eval", kind="sweep")
+        section = render_sweep(record)
         append_to_eval_md(eval_md, section)
     except (MediaError, ValueError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)

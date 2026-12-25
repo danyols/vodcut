@@ -75,6 +75,24 @@ def _score_method(
     )
 
 
+def evaluate_methods(
+    signals: Sequence[SignalSeries],
+    moments: Sequence[Moment],
+    k: int,
+    duration_s: float,
+    cfg: ScoringConfig,
+) -> list[MethodResult]:
+    """Fusion with the configured weights, then each weighted signal alone."""
+    weighted = [s for s in signals if cfg.weights.get(s.name, 0.0) > 0]
+    methods = [_score_method("fusion", rank_windows(weighted, cfg, k, duration_s), moments, k)]
+    for one in weighted:
+        alone = cfg.model_copy(update={"weights": {one.name: 1.0}})
+        methods.append(
+            _score_method(f"{one.name} only", rank_windows([one], alone, k, duration_s), moments, k)
+        )
+    return methods
+
+
 def evaluate_vod(
     video_id: str,
     signals: Sequence[SignalSeries],
@@ -90,13 +108,7 @@ def evaluate_vod(
     moments = merge_moments(clips)
     k = clips_for_duration(duration_s, cfg.clips_per_hour)
 
-    weighted = [s for s in signals if cfg.weights.get(s.name, 0.0) > 0]
-    methods = [_score_method("fusion", rank_windows(weighted, cfg, k, duration_s), moments, k)]
-    for one in weighted:
-        alone = cfg.model_copy(update={"weights": {one.name: 1.0}})
-        methods.append(
-            _score_method(f"{one.name} only", rank_windows([one], alone, k, duration_s), moments, k)
-        )
+    methods = evaluate_methods(signals, moments, k, duration_s, cfg)
 
     return VodEval(
         video_id=video_id,

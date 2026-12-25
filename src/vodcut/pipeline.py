@@ -91,16 +91,15 @@ class ScoreResult:
     timings: list[StageTiming] = field(default_factory=list)
 
 
-def score_vod(
+def load_vod(
     video: Path,
     chat: Sequence[ChatMessage] | None,
     cfg: ScoringConfig,
-    top_k: int | None = None,
     scorers: Sequence[Scorer] = DEFAULT_SCORERS,
+    timings: list[StageTiming] | None = None,
     job_id: str | None = None,
-) -> ScoreResult:
-    timings: list[StageTiming] = []
-
+) -> tuple[VodContext, list[Scorer]]:
+    """Decode what the active scorers need. Returns their inputs, and which scorers can run."""
     check_weights(scorers, cfg)
 
     with stage("probe", sink=timings, job_id=job_id):
@@ -150,10 +149,24 @@ def score_vod(
         scene_frames=frames,
         chat=chat if "chat" in needed else None,
     )
+    return ctx, active
+
+
+def score_vod(
+    video: Path,
+    chat: Sequence[ChatMessage] | None,
+    cfg: ScoringConfig,
+    top_k: int | None = None,
+    scorers: Sequence[Scorer] = DEFAULT_SCORERS,
+    job_id: str | None = None,
+) -> ScoreResult:
+    timings: list[StageTiming] = []
+
+    ctx, active = load_vod(video, chat, cfg, scorers, timings, job_id)
     with stage("scoring", sink=timings, job_id=job_id):
         signals = run_scorers(active, ctx)
     with stage("fusion", sink=timings, job_id=job_id):
         if top_k is None:
-            top_k = clips_for_duration(duration_s, cfg.clips_per_hour)
-        windows = rank_windows(signals, cfg, top_k=top_k, duration_s=duration_s)
-    return ScoreResult(duration_s=duration_s, signals=signals, windows=windows, timings=timings)
+            top_k = clips_for_duration(ctx.duration_s, cfg.clips_per_hour)
+        windows = rank_windows(signals, cfg, top_k=top_k, duration_s=ctx.duration_s)
+    return ScoreResult(duration_s=ctx.duration_s, signals=signals, windows=windows, timings=timings)

@@ -81,3 +81,21 @@ def test_a_length_mismatch_stops_the_run_and_leaves_no_trace(workdir: Path) -> N
     assert "incomplete" in result.output
     assert not (workdir / "data" / "eval").exists()
     assert (workdir / "EVAL.md").read_text(encoding="utf-8") == before
+
+
+def test_sweep_lag_records_and_appends_one_row_per_lag(workdir: Path) -> None:
+    args = ["sweep-lag", "111", "--config", str(FIXTURE_CONFIG), "--lags", "0,3"]
+    result = CliRunner().invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    (path,) = (workdir / "data" / "eval").glob("sweep-*.json")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    assert record["split"] == "dev"
+    assert {row["lag_s"] for row in record["vods"][0]["rows"]} == {0.0, 3.0}
+    assert "| 3 s | 1.00 / 1.00 |" in (workdir / "EVAL.md").read_text(encoding="utf-8")
+
+
+def test_a_swept_vod_can_no_longer_be_held_out(workdir: Path) -> None:
+    CliRunner().invoke(cli.app, ["sweep-lag", "111", "--config", str(FIXTURE_CONFIG), "--lags", "3"])
+    result = run_eval("--split", "test")  # the last --split wins
+    assert result.exit_code == 1
+    assert "already used as 'dev'" in result.output
